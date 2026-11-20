@@ -52,8 +52,8 @@ are found through it, so the tree cannot be moved or copied after the build.
 ```bash
 cd $P/dolphot3.1
 cp Makefile Makefile.orig
-patch Makefile  <path-to-repo>/dolphot_patch/Makefile.diff
-patch dolphot.c <path-to-repo>/dolphot_patch/powell.diff
+patch -p1 < <path-to-repo>/dolphot_patch/Makefile.diff     # no `patch` command? use: git apply -p1 <diff>
+patch -p1 < <path-to-repo>/dolphot_patch/powell.diff
 ```
 
 **`Makefile.diff`** (against the stock Makefile):

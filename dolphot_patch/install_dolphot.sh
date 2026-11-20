@@ -7,7 +7,7 @@
 #
 # DOLPHOT is built in <prefix>/dolphot3.1 (MAXNIMG=128) or <prefix>/dolphot3.1_n<MAXNIMG> (any other value) because the
 # install directory (BASEDIR) is compiled into the binaries and the tree cannot be moved afterwards.
-# Needs: gcc (tested with 11.5), make, curl, tar, patch, and libgomp (OpenMP runtime).
+# Needs: gcc (tested with 11.5), make, curl, tar, libgomp (OpenMP runtime), and either patch or git (for the diffs).
 # The download site is http-only. Downloads are cached in <prefix>/downloads (~0.5 GB, mostly the VIS PSFs).
 set -euo pipefail
 
@@ -41,8 +41,13 @@ cd "$TREE"
 
 # 3. patches: Makefile (stdint.h, OpenMP, USEEUCLID, MAXNIMG=128) and the powell() soft-fail in dolphot.c
 cp Makefile Makefile.orig
-patch Makefile "$HERE/Makefile.diff"
-patch dolphot.c "$HERE/powell.diff"
+apply_diff() {   # unified diffs with a/ b/ style paths (-p1); git apply if there is no patch command
+    if command -v patch >/dev/null; then patch -p1 < "$1"
+    elif command -v git >/dev/null; then GIT_CEILING_DIRECTORIES=$(dirname "$TREE") git apply -v -p1 "$1"
+    else echo "need either patch or git to apply $1"; exit 1; fi
+}
+apply_diff "$HERE/Makefile.diff"
+apply_diff "$HERE/powell.diff"
 if [ "$MAXNIMG" != 128 ]; then
     sed -i "s/-DMAXNIMG=128/-DMAXNIMG=$MAXNIMG/" Makefile
 fi

@@ -1,24 +1,44 @@
-3c3
-< export FC=g77
----
-> export FC=$(CC)
-15c15
-< export CFLAGS= -O3 -Wall
----
-> export CFLAGS= -O3 -Wall -include stdint.h
-18,20c18,20
-< #export THREADED=1
-< #export THREAD_CFLAGS= -DDOLPHOT_THREADED -D_REENTRANT -fopenmp
-< #export THREAD_LIBS= -lomp
----
-> export THREADED=1
-> export THREAD_CFLAGS= -DDOLPHOT_THREADED -D_REENTRANT -fopenmp
-> export THREAD_LIBS= -lgomp
-48c48
-< #export USEEUCLID=1
----
-> export USEEUCLID=1
-55c55
-< export CFLAGS+= -DMAXNIMG=100
----
-> export CFLAGS+= -DMAXNIMG=128
+--- a/Makefile	2026-11-20 15:07:48.963310554 -0800
++++ b/Makefile	2026-11-20 15:07:48.966310551 -0800
+@@ -1,6 +1,6 @@
+ #if your machine uses cc instead of gcc, edit the following:
+ export CC=gcc
+-export FC=g77
++export FC=$(CC)
+ export MAKE=make
+ #note: set FC to $(CC) if not using PGPLOT or if PGPLOT compiled using C linkage
+ 
+@@ -12,12 +12,12 @@
+ #export PGPLOT = -L/usr/local/lib -lcpgplot -lpgplot -lpng -L/usr/X11R6/lib -lX11 -L/usr/lib -lgcc
+ 
+ #compilation flags
+-export CFLAGS= -O3 -Wall
++export CFLAGS= -O3 -Wall -include stdint.h
+ 
+ #uncomment if you will compile dolphot using multithreaded
+-#export THREADED=1
+-#export THREAD_CFLAGS= -DDOLPHOT_THREADED -D_REENTRANT -fopenmp
+-#export THREAD_LIBS= -lomp
++export THREADED=1
++export THREAD_CFLAGS= -DDOLPHOT_THREADED -D_REENTRANT -fopenmp
++export THREAD_LIBS= -lgomp
+ #note: add -Xclang to THREAD_CFLAGS before -fopenmp if using clang (Mac default) compiler
+ 
+ #uncomment if you will be using the WFPC2 module
+@@ -45,14 +45,14 @@
+ #export USEMIRI=1
+ 
+ #uncomment if you will be using the EUCLID module
+-#export USEEUCLID=1
++export USEEUCLID=1
+ 
+ #set the directory where Tiny Tim binaries are located (ACS/WFPC2/WFC3 PSF generation):
+ #export USETT=1
+ #export CFLAGS+= -DTTDIR='"/data0/tinytim-7.0"'
+ 
+ #set maximum number of images, and maximum number of stars
+-export CFLAGS+= -DMAXNIMG=100
++export CFLAGS+= -DMAXNIMG=128
+ export CFLAGS+= -DMAXNSTARS=2000000
+ 
+ #optionally print and/or crash if a NaN occurs (intended for development only)
