@@ -22,6 +22,10 @@ edv-patches = "euclid_dolphot.__main__:main_patches"
 edv-run-patch = "euclid_dolphot.__main__:main_run_patch"
 edv-queue = "euclid_dolphot.__main__:main_queue"
 edv-merge = "euclid_dolphot.__main__:main_merge"
+edv-select-mer = "euclid_dolphot.__main__:main_select_mer"
+edv-restage = "euclid_dolphot.__main__:main_restage"
+edv-new-field = "euclid_dolphot.__main__:main_new_field"
+edv-run-field = "euclid_dolphot.__main__:main_run_field"
 
 [tool.setuptools]
 packages = ["euclid_dolphot"]

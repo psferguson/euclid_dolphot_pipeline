@@ -96,11 +96,11 @@ def _fetch_finished(cfg):
     return True
 
 
-def run(cfg, nproc=None, once=False):
+def run(cfg, nproc=None, once=False, depths=None, frames=None):
     nproc = nproc or int(cfg.cores["prep_nproc"])
     sky_threads = int(os.environ.get("SKY_THREADS", cfg.cores["sky_threads"]))
     os.makedirs(cfg.chips_dir, exist_ok=True)
-    fr = load_frames(cfg)
+    fr = frames if frames is not None else load_frames(cfg, depths)
     want = list(zip(fr.file_name, fr.raw_dir))
     names = [w[0] for w in want]
     while True:

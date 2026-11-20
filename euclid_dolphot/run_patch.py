@@ -10,8 +10,9 @@ H     Forced warm start on the NISP-H chips only. The source list (``xytfile``: 
       fails if the row counts differ and the merge re-checks the x,y columns.
       Output: <work>/patches_H/<name>/<name>.phot and DONE.
 
-Chips are not copied: the patch directory holds symlinks into the shared chip pool (stage A). Residual and PSF images
-written by DOLPHOT are deleted after the run.  ``runnable()`` says whether every frame touching the patch has finished
+Chips are not copied: the patch directory holds symlinks into the shared chip pool (stage A). Residual images
+written by DOLPHOT are deleted after the run; PSF images (``<name>.phot.<i>.psf.fits``) are kept unless
+``keep_psf: false`` (DOLPHOT's FakeStars artificial-star mode re-reads them).  ``runnable()`` says whether every frame touching the patch has finished
 stage A (and, for H, whether the VIS+J pass is DONE).
 """
 from __future__ import annotations
@@ -69,6 +70,13 @@ class PatchRunner:
             fr = fr[fr.observation_id.isin(self.depth.observations)]
         self.frames = fr.reset_index(drop=True)
         self.polys = {f: parse_stc(s) for f, s in zip(self.frames.file_name, self.frames.stc_s)}
+        # cheap prefilter for frames_needed: frame centre and radius (deg)
+        self._fc = {}
+        for f, v in self.polys.items():
+            ra0 = float(np.degrees(np.arctan2(np.sin(np.radians(v[:, 0])).mean(), np.cos(np.radians(v[:, 0])).mean())))
+            de0 = float(v[:, 1].mean())
+            dx = ((v[:, 0] - ra0 + 180) % 360 - 180) * np.cos(np.radians(de0))
+            self._fc[f] = (ra0, de0, float(np.max(np.hypot(dx, v[:, 1] - de0))))
         self._frames_cache, self._chips_cache = {}, {}
         tools.set_bin_dir(cfg.bin_dir)
 
@@ -94,8 +102,14 @@ class PatchRunner:
             cen = SkyCoord(r.ra, r.dec, unit="deg")
             sel = self.frames[self.frames.filter_name.isin(self.cfg.bands[band])]
             pad = float(self.cfg.frame_pad[band])
-            self._frames_cache[key] = tuple(f for f in sel.file_name
-                                            if box_overlap(self.polys[f][:, 0], self.polys[f][:, 1], cen,
+            hwp = self.hw(name) * pad * 1.5
+
+            def near(f):
+                ra0, de0, rad = self._fc[f]
+                d = np.hypot(((r.ra - ra0 + 180) % 360 - 180) * np.cos(np.radians(r.dec)), r.dec - de0)
+                return d < rad + hwp + 0.02
+            self._frames_cache[key] = tuple(f for f in sel.file_name if near(f) and
+                                            box_overlap(self.polys[f][:, 0], self.polys[f][:, 1], cen,
                                                            self.hw(name) * pad))
         return self._frames_cache[key]
 
@@ -103,6 +117,9 @@ class PatchRunner:
         return f"{self.cfg.chips_dir}/{f.replace('.fits', '.chips.json')}"
 
     def runnable(self, name, band):
+        if band == "VISJ" and not os.path.exists(f"{self.pdir(name, 'VISJ')}/ref_vis.fits") and \
+                not os.path.exists(f"{self.cfg.mosaic_dir}/{self.row(name).mosaic}"):
+            return False           # reference mosaic not downloaded yet (fetch writes <file>.part until complete)
         if band == "H" and not os.path.exists(f"{self.pdir(name, 'VISJ')}/DONE"):
             return False
         return all(os.path.exists(self._marker(f)) for f in self.frames_needed(name, band))
@@ -185,7 +202,10 @@ class PatchRunner:
                                 stderr=subprocess.STDOUT, env=env).returncode
         if rc != 0 or not os.path.exists(f"{d}/{name}.phot"):
             raise RuntimeError(f"{name}/{self.depth.name}/{band}: dolphot rc={rc}, see {d}/{name}.log")
-        for f in glob.glob(f"{d}/{name}.phot.*.res.fits") + glob.glob(f"{d}/{name}.phot.*.psf.fits"):
+        rm = glob.glob(f"{d}/{name}.phot.*.res.fits")                  # residual images: large, never needed
+        if not self.cfg.keep_psf:                                       # PSF images: needed by FakeStars (keep_psf)
+            rm += glob.glob(f"{d}/{name}.phot.*.psf.fits")
+        for f in rm:
             os.remove(f)
         nout = sum(1 for _ in open(f"{d}/{name}.phot"))
         if nin is not None and nout != nin:

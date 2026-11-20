@@ -1,0 +1,79 @@
+# Extended Chandra Deep Field South (inside the Euclid Deep Field Fornax) at WIDE-survey depth.
+# Region: the extent of the Gatto et al. 2026 (A&A 709, A79) curated ECDFS star/galaxy catalogue
+# (projects/euclid/q1/euclid_x_des/catalog.dat.gz: 15,611 sources, 4,361 stars), which is the truth sample here
+# (plus the HST GOODS-S truth in the centre: see goodss.yaml).
+#
+# ECDFS has ~57 DR1 observations (up to 40 per point), far too many for one joint DOLPHOT run. Each "depth" below
+# is a set of observations chosen (greedy set cover on the VIS footprints, ESA TAP 2026-11-20) to cover 99.4% of
+# the region about once: depth per point 10/50/90% = 1/1/2 observations, i.e. like the wide survey / Eri VI.
+# w1 and w2 share no observations, so they are two independent wide-depth realisations of the same sky.
+#
+# Size: ~1.4 deg^2 -> ~100 patches per depth. Data per depth: 6 obs x (6 VIS x 7.3 GB + 8 NISP x 0.8 GB) ~ 300 GB.
+name: ecdfs
+root: /astro/store/shire/pferguso/projects/euclid/dr1/dolphot
+centre: {ra: 53.1515, dec: -28.109}
+rmax_deg: 1.05            # stage A keeps chips whose centre is within this of the centre (box half-diagonal + margin)
+
+region:
+  kind: box
+  ra: [52.476, 53.827]
+  dec: [-28.690, -27.528]
+  grid: 400
+
+paths:
+  chips_dir: work/ecdfs/chips
+  patches_csv: data/ecdfs/patches.csv
+  results_dir: results/ecdfs
+
+frame_sets:
+  - name: all
+    raw_dir: data/ecdfs/raw
+    frames_csv: data/ecdfs/frames_ecdfs.csv     # written by select-frames (has stc_s and the S3 key)
+    fetch_log: data/ecdfs/fetch.log
+
+frame_select:
+  radius_deg: 1.4                         # TAP cone (frame centres) around `centre`
+  observations: [3025, 3043, 3026, 3029, 3024, 3020, 3048, 3030, 3047, 3044, 3049, 3053]   # = w1 + w2 only
+  filters: [VIS, NIR_J, NIR_H]            # no Y
+
+mosaics:
+  dir: data/ecdfs/mosaic
+  csv: data/ecdfs/mosaics_query.csv
+  tiling: wide                            # DR1_R2 wide tiling only (tile_index 102xxxxxx, 32' tiles);
+                                          # the deep-field tiling (101xxxxxx, 15' tiles) must not be mixed in
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/ecdfs/mer/EUC_MER_FINAL-CAT_*.fits
+
+depths:
+  w1: {observations: [3025, 3043, 3026, 3029, 3024, 3020], work_dir: work/ecdfs_w1}
+  w2: {observations: [3048, 3030, 3047, 3044, 3049, 3053], work_dir: work/ecdfs_w2}
+
+dolphot:
+  dir: /astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256
+  maxnimg: 256
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.2, H: 1.2}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true                            # keep <name>.phot.<i>.psf.fits: needed for artificial-star tests
+
+cores:
+  prep_nproc: 8
+  sky_threads: 4
+  jobs: 2
+  threads: 16
+queue:
+  wait_for_stage_a: false
+
+# stream: {enabled: true, chunk: tile, max_raw_gb: 600, lookahead: 1}   # chunked mode if the disk is short (configs/README.md)
+scheduler: {kind: local}                  # or {kind: condor, ...}
+
+merge:
+  nproc: 16
+  noise_match_sigma: null                 # the wide-tiling mosaics here have Eri VI noise already (checked on GOODS-S)
+
+sfd:
+  map: /astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits
+  python: /astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python

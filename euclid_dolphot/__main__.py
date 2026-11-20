@@ -1,11 +1,13 @@
 """Command line: ``python -m euclid_dolphot <stage> --config configs/<field>.yaml [options]``
 
+Drivers:  new-field (write a config from a centre and size), run-field (run everything, restartable), restage.
 Stages (in pipeline order)
   select-frames  query ESA TAP for calibrated frames/mosaics around the field and write the frame tables
   fetch          download the frames of a frame set (or the mosaics) from the IRSA S3 bucket
   prep-frames    stage A: mask + split + calcsky into the chip pool
   patches        lay out the patches (patches.csv)
   run-patch      stage B for one patch (--depth, --band VISJ|H)
+  select-mer     list the MER FINAL catalogue of every mosaic tile (S3 listing)
   queue          run every patch of every depth (VISJ then H)
   merge          merge the patches of one depth into the catalogue parquet
 
@@ -13,6 +15,7 @@ The same stages are installed as console scripts edv-<stage> (edv-select-frames,
 edv-patches, edv-run-patch, edv-queue, edv-merge).
 """
 import argparse
+import os
 import sys
 
 from .config import load_config
@@ -25,46 +28,55 @@ def _base(desc):
 
 
 def main_select_frames(argv=None):
-    ap = _base("Query ESA TAP for the frames (and MER mosaics) covering the field and write the frame tables.")
+    ap = _base("Query ESA TAP for the frames (and MER mosaics / catalogues) covering the field and write the tables.")
     ap.add_argument("--radius", type=float, help="cone radius [deg] for the TAP query (default: region radius + frame_select.pad_deg)")
     ap.add_argument("--out", help="output frames csv (default: the first frame set's frames_csv)")
     ap.add_argument("--footprints", help="also write footprints (file_name, observation_id, instrument_name, stc_s)")
-    ap.add_argument("--mosaics", action="store_true", help="also write the VIS mosaic list to paths.mosaics csv")
+    ap.add_argument("--mosaics", action="store_true", help="also write the wide-tiling VIS mosaic list to mosaics.csv")
+    ap.add_argument("--mer", action="store_true", help="also list the MER FINAL catalogue of every mosaic tile (select-mer)")
     a = ap.parse_args(argv)
-    import numpy as np
     from . import frames as F
     cfg = load_config(a.config)
-    rg = cfg.region
-    pad = float(cfg.frame_select.get("pad_deg", 0.6))   # frames are ~0.5 deg wide: query beyond the region edge
-    if rg["kind"] == "disk":
-        rad = a.radius or rg["radius_deg"] + pad
-    else:
-        rad = a.radius or float(cfg.frame_select.get("radius_deg", 0.6))
-    q = F.query_calibrated_frames(cfg.ra0, cfg.dec0, rad, cfg.tap["url"])
-    print(len(q), "frames within", rad, "deg of the centre")
-    if rg["kind"] == "disk":
-        sel = F.select_frames_disk(q, cfg.ra0, cfg.dec0, rg["radius_deg"])
-    else:   # frames touching the region box (half-widths in arcsec about the centre)
-        hw = max(abs(rg["ra"][1] - rg["ra"][0]) * 0.5 * np.cos(np.radians(cfg.dec0)), abs(rg["dec"][1] - rg["dec"][0]) * 0.5) * 3600
-        sel = F.select_frames_box(q, cfg.ra0, cfg.dec0, hw)
-    sel["key"] = [F.frame_key(p, f) for p, f in zip(sel.file_path, sel.file_name)]
+    sel, rad = F.select_frame_table(cfg, a.radius)
     out = a.out or cfg.frame_sets[0].frames_csv
+    os.makedirs(os.path.dirname(out), exist_ok=True)
     sel.to_csv(out, index=False)
-    print(f"{len(sel)} frames selected -> {out}")
+    print(f"{len(sel)} frames selected (cone {rad:.2f} deg) -> {out}")
     print(sel.groupby(["instrument_name", "filter_name"]).agg(n=("file_name", "size"), nobs=("observation_id", "nunique"),
                                                            texp=("duration", "sum")))
     if a.footprints:
         sel[["file_name", "observation_id", "instrument_name", "stc_s"]].to_csv(a.footprints, index=False)
-    if a.mosaics:
-        m = F.query_vis_mosaics(cfg.ra0, cfg.dec0, rad, cfg.tap["url"])
+    if a.mosaics or a.mer:
+        m = F.select_mosaic_table(cfg, rad)
+        os.makedirs(os.path.dirname(cfg.mosaics_csv), exist_ok=True)
         m.to_csv(cfg.mosaics_csv, index=False)
-        print(len(m), "VIS mosaics ->", cfg.mosaics_csv)
+        print(len(m), f"{cfg.mosaic_tiling}-tiling DR1_R2 VIS mosaics ->", cfg.mosaics_csv)
+    if a.mer:
+        _select_mer(cfg)
+
+
+def _select_mer(cfg):
+    import pandas as pd
+    from . import frames as F
+    m = pd.read_csv(cfg.mosaics_csv)
+    k = F.list_mer_final(sorted(set(F.filter_tiling(m, cfg.mosaic_tiling).tile_index)))
+    k.to_csv(cfg.mer_keys_csv, index=False)
+    print(f"MER FINAL catalogues: {int(k.key.notna().sum())} of {len(k)} tiles listed -> {cfg.mer_keys_csv}")
+    if k.key.isna().any():
+        print("  no catalogue for tiles:", k.tile[k.key.isna()].tolist())
+
+
+def main_select_mer(argv=None):
+    ap = _base("List the MER FINAL catalogue (S3 listing) of every tile in the mosaics csv and write mer.keys_csv.")
+    _select_mer(load_config(ap.parse_args(argv).config))
 
 
 def main_fetch(argv=None):
-    ap = _base("Download frames (a frame set) or the VIS mosaics from the IRSA S3 bucket.")
+    ap = _base("Download frames (a frame set), the VIS mosaics (--mosaics) or the MER catalogues (--mer) from IRSA S3.")
     ap.add_argument("--set", help="frame set name (default: first)")
-    ap.add_argument("--mosaics", action="store_true", help="download the mosaics listed in paths.mosaics csv instead")
+    ap.add_argument("--mosaics", action="store_true", help="download the mosaics of the patch tiles (all listed tiles if there is no patches.csv)")
+    ap.add_argument("--mer", action="store_true", help="download the MER FINAL catalogues of mer.keys_csv into the directory of mer.fits_glob")
+    ap.add_argument("--depth", help="only the frames of this depth's observations")
     ap.add_argument("--jobs", type=int, default=6)
     a = ap.parse_args(argv)
     import pandas as pd
@@ -72,11 +84,20 @@ def main_fetch(argv=None):
     cfg = load_config(a.config)
     if a.mosaics:
         m = pd.read_csv(cfg.mosaics_csv)
-        keys = [F.mosaic_key(t, f, cfg.mosaic_key_template or "dr1/MER/{tile}/VIS/{file}") for t, f in zip(m.tile_index, m.file_name)]
-        F.fetch(keys, cfg.mosaic_dir, a.jobs)
+        if os.path.exists(cfg.patches_csv):
+            m = m[m.tile_index.isin(pd.read_csv(cfg.patches_csv).tile)]
+        F.fetch(F.mosaic_keys(cfg, m), cfg.mosaic_dir, a.jobs)
+        return
+    if a.mer:
+        if not cfg.mer_dir:
+            raise SystemExit("config has no mer.fits_glob")
+        k = pd.read_csv(cfg.mer_keys_csv).dropna(subset=["key"])
+        F.fetch(k.key.tolist(), cfg.mer_dir, a.jobs)
         return
     fs = next(s for s in cfg.frame_sets if a.set in (None, s.name))
     fr = pd.read_csv(fs.frames_csv)
+    if a.depth and cfg.depths[a.depth].observations is not None:
+        fr = fr[fr.observation_id.isin(cfg.depths[a.depth].observations)]
     keys = fr.key.tolist() if "key" in fr else [F.frame_key(p, f) for p, f in zip(fr.file_path, fr.file_name)]
     F.fetch(keys, fs.raw_dir, a.jobs, fs.fetch_log)
 
@@ -85,9 +106,18 @@ def main_prep_frames(argv=None):
     ap = _base("Stage A: mask + split + calcsky every frame once into the chip pool.")
     ap.add_argument("--nproc", type=int, help="frames in parallel (default cores.prep_nproc)")
     ap.add_argument("--once", action="store_true", help="process what is there and exit (do not wait for downloads)")
+    ap.add_argument("--depth", help="only the frames of this depth's observations")
+    ap.add_argument("--frames-list", help="text file with the frame file names to process (streaming mode)")
     a = ap.parse_args(argv)
     from . import prep_frames
-    prep_frames.run(load_config(a.config), a.nproc, a.once)
+    from .frames import load_frames
+    cfg = load_config(a.config)
+    fr = None
+    if a.frames_list:
+        want = set(open(a.frames_list).read().split())
+        fr = load_frames(cfg)
+        fr = fr[fr.file_name.isin(want)]
+    prep_frames.run(cfg, a.nproc, a.once, [a.depth] if a.depth else None, fr)
 
 
 def main_patches(argv=None):
@@ -139,7 +169,28 @@ def main_merge(argv=None):
     run_merge(load_config(a.config), a.depth, a.nproc, a.out)
 
 
-STAGES = {"select-frames": main_select_frames, "fetch": main_fetch, "prep-frames": main_prep_frames,
+def main_restage(argv=None):
+    ap = _base("Fetch + stage A exactly the frames the named patches need (e.g. for artificial-star tests after a chunked run).")
+    ap.add_argument("--depth", required=True)
+    ap.add_argument("--patches", nargs="+", required=True, help="patch names (t<tile>_<ix><iy>)")
+    ap.add_argument("--bands", default="VISJ,H")
+    a = ap.parse_args(argv)
+    from .stream import restage
+    restage(load_config(a.config), a.depth, a.patches, tuple(a.bands.split(",")))
+
+
+def main_new_field(argv=None):
+    from .new_field import main
+    main(argv)
+
+
+def main_run_field(argv=None):
+    from .driver import main
+    main(argv)
+
+
+STAGES = {"select-mer": main_select_mer, "restage": main_restage, "new-field": main_new_field, "run-field": main_run_field,
+          "select-frames": main_select_frames, "fetch": main_fetch, "prep-frames": main_prep_frames,
           "patches": main_patches, "run-patch": main_run_patch, "queue": main_queue, "merge": main_merge}
 
 

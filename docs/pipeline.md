@@ -1,6 +1,8 @@
 # Pipeline
 
-All commands take `--config configs/<field>.yaml`. Paths in the config can point anywhere; the code has no field-specific
+All commands take `--config configs/<field>.yaml` (every key: [../configs/README.md](../configs/README.md)). `edv-new-field`
+writes a config from a centre and size and `edv-run-field` runs all stages below restartably (plan and volumes with
+`--dry-run`; optional chunked streaming and HTCondor, see the config README). Paths in the config can point anywhere; the code has no field-specific
 constants. Terms: a *frame* is a DR1 calibrated exposure (one VIS file holds 144 quadrants, one NISP file 16 detectors);
 a *chip* is one quadrant or detector extracted by `splitgroups`; a *patch* is a 7.5' sky cell; a *depth* is a subset of
 observation IDs processed as an independent run.
@@ -11,21 +13,25 @@ observation IDs processed as an independent run.
   DR1 calibrated frame with `file_name, file_path, instrument_name, filter_name, observation_id, frame_seq, ra, dec,
   duration` and the footprint polygon `stc_s` (`Polygon J2000 ra dec ra dec ...`). `select-frames` queries frames whose
   centre is within the region radius plus 0.6 deg (`frame_select.pad_deg`) and keeps those whose footprint touches the
-  region (disk: polygon vs disk; box: polygon vs box centre and corners). VIS files whose name contains `-2-0000000` are
+  region (disk: polygon vs disk; box: a 9 x 9 grid of box points inside the polygon, or a polygon vertex inside the box),
+  then keeps `frame_select.observations` and `frame_select.filters` (default VIS, NIR_J, NIR_H; Y is never used).
+  TAP returns `observation_id` as a string: it is converted to int. VIS files whose name contains `-2-0000000` are
   the 89.5 s short exposures; the others are 560 s. The result is the frame CSV of the config (a separate footprints file is
   optional; GOODS-S keeps `stc_s` in the frame CSV).
 * **Mosaics.** `dr1.mosaic_product` with `product_type = 'DpdMerBksMosaic'`, `filter_name = 'VIS'`, `release_name =
   'DR1_R2'` gives the MER VIS background-subtracted mosaics (`--mosaics` writes `mosaics.csv`: `file_name, tile_index, ra,
-  dec`; ra, dec are the tile TAN centre). Several versions of a tile can exist (R1 and R2, wide and deep): use the
-  one that goes with the MER catalogue you merge against, and do not mix wide tiles (30' tiles, indices 1020xxxxx) with the
-  deep-field tiling (15' tiles, 1013xxxxx).
+  dec`; ra, dec are the tile TAN centre). Only release DR1_R2 and `mosaics.tiling` (default `wide`: tile_index 102xxxxxx, 32' tiles with 30' cores) are kept; the
+  deep-field tiling (15' tiles, 101xxxxxx) is not supported by the patch layout (`NotImplementedError`).
+* **MER catalogues.** `select-frames --mer` (or `edv select-mer`) lists `dr1/catalogs/MER_FINAL_CATALOG/<tile>/` in the S3
+  index for every mosaic tile and writes `mer_keys.csv` (the FINAL-CAT .fits; the latest timestamp if there are several versions);
+  `edv fetch --mer` downloads them into the directory of `mer.fits_glob` (~180 MB, 470 columns each).
 * **Download.** Everything is public in the IRSA S3 bucket `https://nasa-irsa-euclid-dr1.s3.amazonaws.com/<key>` (no
   credentials). Keys: `dr1/VIS_QUAD/<obs>/EUC_VIS_SWL-DET-...fits`, `dr1/NIR/<obs>/EUC_NIR_W-CAL-IMAGE_{Y,J,H}-...fits`,
   `dr1/MER/<tile>/VIS/EUC_MER_BGSUB-MOSAIC-VIS_TILE...fits`, and the MER catalogues `dr1/catalogs/MER_FINAL_CATALOG/<tile>/EUC_MER_FINAL-CAT_TILE...fits`
   (list the bucket prefix to get the full file names). `edv fetch` (or
   `scripts/fetch_irsa.sh <outdir> <keys...>`) downloads with curl to `<file>.part` and renames when complete, and writes
-  `ALLDONE` to the frame set's `fetch_log`, so stage A can run while the download is still going. `edv fetch` handles frames and (with `--mosaics`) mosaics; fetch the
-  MER catalogue files with `scripts/fetch_irsa.sh` and the keys above.
+  `ALLDONE` to the frame set's `fetch_log`, so stage A can run while the download is still going. `edv fetch` handles frames (`--depth D`: only that depth's observations), mosaics (`--mosaics`: the tiles that own patches
+  when patches.csv exists) and MER catalogues (`--mer`).
 
 Frames and MER products must be mutually consistent: MER mosaics of a field may be deeper than the single-visit frames
 (GOODS-S is a deep field); see `docs/validation.md`.
@@ -72,7 +78,7 @@ For one patch and depth:
   the MER mosaic is in ADU/s) and `calcsky`. It sets the pixel grid and WCS of the whole catalogue (0.1"/pix).
 * **Parameters.** `tools.PARAM_LINES` (below) plus `Nimg`, `img0_file = ref_vis`, `imgN_file`.
 * **Run.** `OMP_NUM_THREADS=<threads> dolphot <name>.phot -pdolphot.param`, with the patch directory as cwd.
-  Residual and PSF images are deleted afterwards. Output: `<name>.phot`, `<name>.phot.columns`, `.info`, log; marker `DONE`.
+  Residual images are deleted afterwards; PSF images are kept (`keep_psf`, default true). Output: `<name>.phot`, `<name>.phot.columns`, `.info`, log; marker `DONE`.
 
 Directory per depth: `<work_dir>/patches/<name>/` (VIS+J) and `<work_dir>/patches_H/<name>/` (H).
 
@@ -111,8 +117,8 @@ Per patch (parallel, `merge.nproc`), then once over the whole catalogue:
 1. read `.phot` and `.columns`; RA/Dec from the reference WCS;
 2. **owner cut**: keep rows whose owner (patches.owner) is this patch;
 3. flags from `starcut` (below); H columns from the forced run;
-4. **MER match**: nearest MER catalogue source within 0.2" (MER from `mer.parquet` or the FINAL-CAT FITS tables
-   `mer.fits_glob`; columns `RIGHT_ASCENSION, DECLINATION, OBJECT_ID, POINT_LIKE_PROB, SPURIOUS_FLAG,
+4. **MER match**: nearest MER catalogue source within 0.2" (MER from `mer.parquet` if set, else the FINAL-CAT FITS tables
+   `mer.fits_glob` of all tiles: memory-mapped, only the needed columns, rows within `rmax_deg + 0.3` of the centre; columns `RIGHT_ASCENSION, DECLINATION, OBJECT_ID, POINT_LIKE_PROB, SPURIOUS_FLAG,
    SEGMENTATION_AREA, FLUX_{VIS_TO_H,Y,J,H}_TEMPLFIT, GAL_EBV`); templfit magnitudes `-2.5 log10(flux) + 23.9`;
 5. **ring excess** for `star_paper` rows with I < 90, on the patch's MER VIS mosaic: 23 x 23 pixel stamp (0.1" pixels); core =
    sum of r <= 2.5 px; ring = median of the 8 sector medians for 4 <= r <= 10 px (0.4-1.0"); `sig_ring = 1.2533 * sigma / sqrt(N_ring)`
@@ -147,6 +153,13 @@ the planned `pure` and `complete` selections (`classifiers.py`, `docs/validation
 * **Extinction:** `ebv_sfd`, `mag0_{I,J,H}` (A = R * E(B-V)_SFD, R = I 1.83, Y 0.98, J 0.60, H 0.31)
 * **Truth (added by the validation, GOODS-S only):** `truth_class, truth_source, truth_sep` and related (docs/validation.md)
 
+## 6b. Large fields: chunked streaming and HTCondor
+
+For fields that do not fit on disk (Eri V, 2 deg: 854 patches, 2 TB raw) `stream.enabled: true` (stream.py) stages one MER tile
+(<= 16 patches) at a time: fetch + stage A of the frames it needs, run its patches, delete frames whose every task is done
+(ledger `stream_ledger.csv`). Patch jobs can go to HTCondor (`scheduler.kind: condor`). Details and caveats in
+[../configs/README.md](../configs/README.md) and [gotchas.md](gotchas.md).
+
 ## 7. Core budgeting
 
 The machine is shared; always set `--jobs` and `--threads` explicitly. Cores used = `jobs x threads` for stage B (OpenMP), and
@@ -156,6 +169,7 @@ The machine is shared; always set `--jobs` and `--threads` explicitly. Cores use
 |---|---|---|
 | eri6_1deg | 8 x 4 = 32 | 2 jobs x 32 threads = 64 (queue starts patches as their frames are ready) |
 | goodss | 8 x 4 = 32 | 4 jobs x 24 threads = 96 (queue waits for stage A) |
+| ecdfs, eri5_2deg (new configs) | 8 x 4 = 32 | 2 jobs x 16 threads = 32 |
 
 ## 8. Timings (Eri VI, one 128-core shared machine, 2026-11)
 

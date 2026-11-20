@@ -52,9 +52,9 @@ def owner(pts, tiles):
 def load_mosaics(cfg):
     """Tile table (file_name, tile_index, ra, dec). Built from the mosaic directory headers if the CSV is absent."""
     import os
-    if os.path.exists(cfg.mosaics_csv):
-        return pd.read_csv(cfg.mosaics_csv)
-    return build_mosaics_csv(cfg.mosaic_dir, cfg.mosaics_csv)
+    from .frames import filter_tiling
+    m = pd.read_csv(cfg.mosaics_csv) if os.path.exists(cfg.mosaics_csv) else build_mosaics_csv(cfg.mosaic_dir, cfg.mosaics_csv)
+    return filter_tiling(m, cfg.mosaic_tiling)      # wide tiling only (NotImplementedError for deep)
 
 
 def _sample_region(cfg, frames=None):
@@ -83,11 +83,12 @@ def _sample_region(cfg, frames=None):
     raise ValueError(f"unknown region kind {rg['kind']!r}")
 
 
-def build_layout(cfg, frames=None, verbose=True):
+def build_layout(cfg, frames=None, verbose=True, mosaics=None):
     """Return the patch table (DataFrame). ``frames`` (from frames.load_frames) is needed only for
-    ``require_vis_coverage``."""
+    ``require_vis_coverage``; ``mosaics`` = tile table in memory (default: the mosaics csv)."""
     C0 = cfg.centre
-    m = load_mosaics(cfg).reset_index(drop=True)
+    from .frames import filter_tiling
+    m = (filter_tiling(mosaics, cfg.mosaic_tiling) if mosaics is not None else load_mosaics(cfg)).reset_index(drop=True)
     tc = SkyCoord(m.ra.values, m.dec.values, unit="deg")
     pts, cov = _sample_region(cfg, frames)
     k, x, y, ix, iy = owner(pts, tc)

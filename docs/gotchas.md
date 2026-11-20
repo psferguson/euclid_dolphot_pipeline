@@ -25,6 +25,13 @@ the handling.
 * **VIS "VEGAMAG" is AB.** DOLPHOT labels the VIS magnitude column `VEGAMAG` (the merge accepts `AB|VEGA`); the zero point
   is AB. NISP is AB because `NISPvega = 0`. DOLPHOT's VIS encircled-energy handling should be checked against MER
   (an offset of about -0.1 mag vs MER in the very first AM-1 test, probably the missing VIS encircled-energy term).
+* **Keep the PSF images (`keep_psf: true`).** DOLPHOT writes `<name>.phot.<i>.psf.fits` (the PSF model per image, including the
+  fitted residual correction) next to the photometry; its artificial-star mode (`FakeStars`) re-reads these files instead of
+  rebuilding the PSFs, so a patch whose `.psf.fits` were deleted cannot be used for artificial stars without redoing the whole
+  run. They are small compared with the chips, so they are kept by default; the residual images `<name>.phot.<i>.res.fits` are
+  always deleted (large, not needed). The original production scripts deleted both; set `keep_psf: false` for that behaviour.
+* **Artificial stars after a chunked run.** The streaming mode deletes frames and chips after the last patch that needs them, so
+  the chip symlinks in the patch directories dangle. `FakeStars` also needs the images: run `edv-restage` for the patches first.
 * **`calcsky` failures.** It occasionally fails on a chip; stage A retries once and drops the chip (listed in
   `<frame>.dropped.json`). Check `grep WARNING prep_frames.log`.
 
@@ -81,3 +88,19 @@ the handling.
 * A patch without `DONE` is skipped silently except for the `missing_patches` metadata entry and a printed list.
 * Merge memory: every worker holds the MER catalogue (copy-on-write after fork) and a mosaic cutout. With 64 workers and the
   full MER parquet this is large; reduce `merge.nproc` if memory is tight.
+
+## Frame selection and field setup
+
+* **TAP `observation_id` is a string.** `WHERE observation_id=3025` fails ("character varying = integer"), and the returned
+  column is a string: `select_frame_table` converts to int. Filtering a frames table by an int list without that conversion
+  silently selects nothing.
+* **Not every observation has the full complement of frames in DR1.** ECDFS observation 3025 has 4 VIS (not 6) and 3 J + 3 H
+  (not 4 + 4) frames, so 12 observations give 164, not 168, frames.
+* **The old box test missed frames** that straddle the middle of one box edge (it only tested the centre and corners); it is now a
+  9 x 9 grid plus vertices.
+* **Deep-field tiles are 15'.** `mosaics.tiling: wide` drops them; a layout built on 30' cores would be wrong.
+* **Wide tiling has more tiles than the patches need**: tiles whose centre is within the TAP cone but own no patch are listed
+  (Eri V: 83 mosaics listed, 66 own patches); `fetch --mosaics` downloads only the latter once patches.csv exists.
+* **Streaming disk budget.** One Eri V tile chunk needs 28-66 frames (100-250 GB raw) because a frame (0.7 deg) is larger than a
+  tile (0.53 deg); frames shared with the next chunk stay until that chunk is done. `max_raw_gb` below one chunk is ignored with a
+  warning.

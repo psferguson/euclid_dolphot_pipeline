@@ -4,7 +4,7 @@ Everything that differs between runs (field centre, region, data and work direct
 subsets ("depths"), MER catalogues, DOLPHOT build, core budget) lives in the YAML file; the code has no field-specific
 constants. Relative paths in the file are resolved against ``root`` (default: the current directory).
 
-See ``configs/goodss.yaml`` and ``configs/eri6_1deg.yaml`` for annotated examples.
+See ``configs/README.md`` for every key and ``configs/goodss.yaml`` / ``configs/ecdfs.yaml`` for annotated examples.
 """
 from __future__ import annotations
 
@@ -69,11 +69,31 @@ class Config:
     sfd: dict = field(default_factory=dict)
     tap: dict = field(default_factory=lambda: {"url": "https://eas.esac.esa.int/tap-server/tap"})
     frame_select: dict = field(default_factory=dict)
+    mosaic_tiling: str = "wide"           # wide (102xxxxxx, 32' tiles) | deep (101xxxxxx, 15' tiles; not supported) | any
+    scheduler: dict = field(default_factory=lambda: {"kind": "local"})
+    stream: dict = field(default_factory=lambda: {"enabled": False})
+    keep_psf: bool = True                 # keep <name>.phot.<i>.psf.fits (needed by DOLPHOT's FakeStars mode)
 
     # -- derived -------------------------------------------------------------------------------------------------
     @property
     def centre(self) -> SkyCoord:
         return SkyCoord(self.ra0, self.dec0, unit="deg")
+
+    @property
+    def mer_dir(self) -> Optional[str]:
+        """Directory the MER FINAL catalogues are downloaded to (the directory of ``mer.fits_glob``)."""
+        g = self.mer.get("fits_glob")
+        return os.path.dirname(g) if g else None
+
+    @property
+    def mer_keys_csv(self) -> str:
+        """Table of MER catalogue S3 keys written by select-mer (``mer.keys_csv``, default next to the mosaics csv)."""
+        return self.mer.get("keys_csv") or os.path.join(os.path.dirname(self.mosaics_csv), "mer_keys.csv")
+
+    @property
+    def work_dir(self) -> str:
+        """Common work directory (parent of the chip pool): stage logs go here."""
+        return os.path.dirname(self.chips_dir)
 
     @property
     def bin_dir(self) -> Optional[str]:
@@ -137,11 +157,15 @@ def load_config(path: str) -> Config:
         sfd=sfd,
     )
     for key in ("margin_arcmin", "margin_overrides", "frame_pad", "ref", "cores", "queue", "merge", "tap",
-                "frame_select"):
+                "frame_select", "scheduler", "stream"):
         if key in c and c[key] is not None:
             cur = getattr(cfg, key)
             setattr(cfg, key, {**cur, **c[key]} if isinstance(cur, dict) else c[key])
     if c.get("bands"):
         cfg.bands = {k: list(v) for k, v in c["bands"].items()}
+    cfg.mosaic_tiling = str(mos.get("tiling", "wide"))
+    if cfg.mosaic_tiling not in ("wide", "deep", "any"):
+        raise ValueError(f"mosaics.tiling must be wide|deep|any, got {cfg.mosaic_tiling!r}")
+    cfg.keep_psf = bool(c.get("keep_psf", True))
     cfg.margin_overrides = {str(k): float(v) for k, v in cfg.margin_overrides.items()}
     return cfg

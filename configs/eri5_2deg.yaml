@@ -1,0 +1,88 @@
+# 2-degree-radius field around Eridanus V (Gatto et al. Euclid DR1 new MW satellite; RA 28.8623, Dec -47.7105,
+# (m-M)0 = 21.1, r_h = 0.25', [Fe/H] ~ -2.2, M_V = -1.45), wide survey. A validation system for the Eri VI analysis:
+# a known faint satellite at a similar distance, processed exactly like eri6_1deg (VIS + J joint, H forced, one depth).
+#
+# DR1 coverage (ESA TAP 2026-11-20): 41 observations, 244 VIS + 162 J + 162 H frames with centres within 2.6 deg;
+# VIS covers 100% of the disk to r = 1 deg, 99.4% to 1.5 deg, 95.9% to 2 deg (patches are only laid out where
+# a VIS footprint covers the disk: require_vis_coverage). Observations per point: median 1, 90% 2, max 4.
+#
+# Size: 12.6 deg^2 -> 854 patches in 66 wide tiles (Eri VI 1 deg: 232; edv-patches, 2026-11-20). Raw data 1.67 TB VIS
+# (229 frames) + 0.25 TB NISP (310); the chip pool is similar, so the whole field does not fit on disk at once:
+# `stream:` below processes it one MER tile at a time (66 chunks of <= 16 patches, 28-66 frames = 100-250 GB of raw
+# each) and deletes frames when their last patch is done. To stage it smaller, set region.radius_deg (and rmax_deg)
+# smaller first, e.g. 1.0 / 1.12.
+name: eri5_2deg
+root: /astro/store/shire/pferguso/projects/euclid/dr1/dolphot
+centre: {ra: 28.8623, dec: -47.7105}
+rmax_deg: 2.12            # disk radius + patch half-diagonal margin
+
+region:
+  kind: disk
+  radius_deg: 2.0
+  n_sample: 400000
+  seed: 1
+  require_vis_coverage: true
+
+paths:
+  chips_dir: work/eri5_2deg/chips
+  patches_csv: data/eri5_2deg/patches.csv
+  results_dir: results/eri5_2deg
+
+frame_sets:
+  - name: all
+    raw_dir: data/eri5_2deg/raw
+    frames_csv: data/eri5_2deg/frames.csv
+    fetch_log: data/eri5_2deg/fetch.log
+
+frame_select:
+  pad_deg: 0.6                            # TAP cone = radius + pad (frames are ~0.7 deg wide)
+  filters: [VIS, NIR_J, NIR_H]
+
+mosaics:
+  dir: data/eri5_2deg/mosaic
+  csv: data/eri5_2deg/mosaics_query.csv
+  tiling: wide
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/eri5_2deg/mer/EUC_MER_FINAL-CAT_*.fits
+
+depths:
+  all: {observations: null, work_dir: work/eri5_2deg, out: results/eri5_2deg/eri5_2deg_dolphot.parquet}
+
+dolphot:
+  dir: /astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256   # Eri VI patches reached 102 images
+  maxnimg: 256
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.0, H: 1.2}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true
+
+cores:
+  prep_nproc: 8
+  sky_threads: 4
+  jobs: 2
+  threads: 16
+queue:
+  wait_for_stage_a: false
+
+# Chunked streaming (edv-run-field uses it automatically when enabled; see configs/README.md and docs/gotchas.md).
+# max_raw_gb caps raw + chip files (7.3 GB per VIS and 0.8 GB per NISP frame, each for raw and chips): one chunk needs
+# ~250 GB, so 400 allows ~1.5 chunks (lookahead 1 then waits until the running chunk's frames can be deleted).
+stream:
+  enabled: true
+  chunk: tile
+  max_raw_gb: 400
+  lookahead: 1
+  delete_mosaics: false
+
+scheduler: {kind: local}                  # or {kind: condor, request_cpus: 16, request_memory: 32GB, submit_cmd: condor_submit}
+
+merge:
+  nproc: 32
+  noise_match_sigma: null
+
+sfd:
+  map: /astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits
+  python: /astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python
