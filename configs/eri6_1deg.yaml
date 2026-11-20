@@ -45,8 +45,8 @@ dolphot:
   maxnimg: 128
 
 margin_arcmin: 0.4
-# The production run used a different margin for one patch (env override ERI6_MARGIN: NaN crash at 0.4):
-# margin_overrides: {t102037375_00: <arcmin>}
+# One production patch was rerun with a 0.5' margin after a NaN crash at 0.4' (recorded in its patch.json):
+margin_overrides: {t102037375_00: 0.5}
 frame_pad: {VISJ: 1.0, H: 1.2}           # as in the production scripts (H footprint taken from J: padded)
 ref: {scale: 1960, bkg: 0, rn: 3.2}
 
