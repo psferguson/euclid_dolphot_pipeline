@@ -12,7 +12,7 @@
 # each) and deletes frames when their last patch is done. To stage it smaller, set region.radius_deg (and rmax_deg)
 # smaller first, e.g. 1.0 / 1.12.
 name: eri5_2deg
-root: /astro/store/shire/pferguso/projects/euclid/dr1/dolphot
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
 centre: {ra: 28.8623, dec: -47.7105}
 rmax_deg: 2.12            # disk radius + patch half-diagonal margin
 
@@ -51,7 +51,7 @@ depths:
   all: {observations: null, work_dir: work/eri5_2deg, out: results/eri5_2deg/eri5_2deg_dolphot.parquet}
 
 dolphot:
-  dir: /astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256   # Eri VI patches reached 102 images
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}   # Eri VI patches reached 102 images
   maxnimg: 256
 
 margin_arcmin: 0.4
@@ -84,5 +84,5 @@ merge:
   noise_match_sigma: null
 
 sfd:
-  map: /astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits
-  python: /astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}

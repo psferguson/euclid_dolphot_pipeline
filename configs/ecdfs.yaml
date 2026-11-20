@@ -10,7 +10,7 @@
 #
 # Size: ~1.4 deg^2 -> ~100 patches per depth. Data per depth: 6 obs x (6 VIS x 7.3 GB + 8 NISP x 0.8 GB) ~ 300 GB.
 name: ecdfs
-root: /astro/store/shire/pferguso/projects/euclid/dr1/dolphot
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
 centre: {ra: 53.1515, dec: -28.109}
 rmax_deg: 1.05            # stage A keeps chips whose centre is within this of the centre (box half-diagonal + margin)
 
@@ -51,7 +51,7 @@ depths:
   w2: {observations: [3048, 3030, 3047, 3044, 3049, 3053], work_dir: work/ecdfs_w2}
 
 dolphot:
-  dir: /astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}
   maxnimg: 256
 
 margin_arcmin: 0.4
@@ -75,5 +75,5 @@ merge:
   noise_match_sigma: null                 # the wide-tiling mosaics here have Eri VI noise already (checked on GOODS-S)
 
 sfd:
-  map: /astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits
-  python: /astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}

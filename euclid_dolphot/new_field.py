@@ -15,9 +15,9 @@ from matplotlib.path import Path
 from . import frames as F
 
 ROOT_DEFAULT = None     # --root default: current directory
-DOLPHOT_DIR = "/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256"
-SFD_MAP = "/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits"
-SFD_PY = "/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python"
+DOLPHOT_DIR = "${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}"
+SFD_MAP = "${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}"
+SFD_PY = "${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}"
 
 
 def region_points(kind, ra0, dec0, radius=None, box=None, n=400, seed=1):

@@ -1,7 +1,7 @@
 # 1-degree-radius field around the dwarf galaxy Eridanus VI (wide survey): VIS + NISP J joint, H forced.
 # One depth ("all"): every observation covering a patch is used (6-16 VIS frames per patch).
 name: eri6_1deg
-root: /astro/store/shire/pferguso/projects/euclid/dr1/dolphot
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
 centre: {ra: 65.10584, dec: -32.83086}
 rmax_deg: 1.12            # disk radius + patch half-diagonal margin
 
@@ -41,7 +41,7 @@ depths:
   all: {observations: null, work_dir: work/eri6_1deg, out: results/eri6_1deg/eri6_1deg_dolphot.parquet}
 
 dolphot:
-  dir: /astro/store/shire/pferguso/software/dolphot/dolphot3.1       # MAXNIMG=128
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1}       # MAXNIMG=128
   maxnimg: 128
 
 margin_arcmin: 0.4
@@ -63,5 +63,5 @@ merge:
   noise_match_sigma: null                # no noise matching: this IS the target noise
 
 sfd:
-  map: /astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits
-  python: /astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}

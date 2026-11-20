@@ -4,11 +4,19 @@ Everything that differs between runs (field centre, region, data and work direct
 subsets ("depths"), MER catalogues, DOLPHOT build, core budget) lives in the YAML file; the code has no field-specific
 constants. Relative paths in the file are resolved against ``root`` (default: the current directory).
 
+Machine-specific paths: every string in the YAML may use ``${VAR}`` or ``${VAR:-default}`` (environment variables),
+and these environment variables override the file outright, so one config runs on several machines:
+  EDV_ROOT          -> root                (where data/, work/ and results/ live)
+  EDV_DOLPHOT_DIR   -> dolphot.dir         (DOLPHOT install prefix)
+  EDV_SFD_MAP       -> sfd.map             (SFD HEALPix map; scripts/build_sfd_map.py makes it)
+  EDV_SFD_PYTHON    -> sfd.python          (set it to an empty string to use the current python + healpy)
+
 See ``configs/README.md`` for every key and ``configs/goodss.yaml`` / ``configs/ecdfs.yaml`` for annotated examples.
 """
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from typing import Optional
 
@@ -118,11 +126,52 @@ class Config:
         return d.out or os.path.join(self.results_dir, f"{self.name}_{depth}_dolphot.parquet")
 
 
+_VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
+
+
+def _expand(v):
+    """Expand ${VAR} / ${VAR:-default} in every string of a parsed YAML tree (unset without default -> error)."""
+    if isinstance(v, dict):
+        return {k: _expand(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_expand(x) for x in v]
+    if isinstance(v, str):
+        def sub(m):
+            if m.group(1) in os.environ:
+                return os.environ[m.group(1)]
+            if m.group(2) is not None:
+                return m.group(2)
+            raise KeyError(f"config uses ${{{m.group(1)}}} but the environment variable is not set")
+        return _VAR.sub(sub, v)
+    return v
+
+
+def _env_overrides(c):
+    """Apply the EDV_* environment overrides (see module docstring)."""
+    e = os.environ
+    if e.get("EDV_ROOT"):
+        c["root"] = e["EDV_ROOT"]
+    if e.get("EDV_DOLPHOT_DIR"):
+        c.setdefault("dolphot", {})
+        c["dolphot"] = {**(c["dolphot"] or {}), "dir": e["EDV_DOLPHOT_DIR"]}
+    if "EDV_SFD_MAP" in e or "EDV_SFD_PYTHON" in e:
+        sfd = dict(c.get("sfd") or {})
+        if e.get("EDV_SFD_MAP"):
+            sfd["map"] = e["EDV_SFD_MAP"]
+        if "EDV_SFD_PYTHON" in e:
+            if e["EDV_SFD_PYTHON"]:
+                sfd["python"] = e["EDV_SFD_PYTHON"]
+            else:
+                sfd.pop("python", None)
+        c["sfd"] = sfd
+    return c
+
+
 def load_config(path: str) -> Config:
     """Read a YAML config. Paths may be relative to ``root`` (default: cwd) or absolute; ``~`` is expanded."""
     path = os.path.abspath(path)
     with open(path) as f:
-        c = yaml.safe_load(f)
+        c = _env_overrides(_expand(yaml.safe_load(f)))
     root = os.path.abspath(os.path.expanduser(c.get("root") or os.getcwd()))
 
     def P(p):

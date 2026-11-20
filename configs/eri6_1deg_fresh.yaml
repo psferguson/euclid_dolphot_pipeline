@@ -1,0 +1,78 @@
+# Eridanus VI, 1-degree radius, for a FRESH run on a machine with none of the data (select -> fetch -> ... -> merge).
+# Same processing as eri6_1deg.yaml (which records the original gondor run: two download batches, VIS+J and H, and a MER
+# parquet taken from another project). Differences, for a from-scratch run only:
+#   * one frame set (VIS, J, H downloaded together by select-frames/fetch)
+#   * MER FINAL catalogues fetched per tile (select-mer) instead of the cand65 parquet
+#   * the MAXNIMG=256 build (the n128 build also works: the Eri VI patches reached 102 images)
+# Machine paths come from the environment (configs/README.md, "Running on another machine"):
+#   export EDV_ROOT=/big/disk/euclid_dolphot  EDV_DOLPHOT_DIR=/path/to/dolphot3.1  EDV_SFD_MAP=/path/sfd98_ebv_equ_nest_n2048.fits  EDV_SFD_PYTHON=
+name: eri6_1deg
+root: ${EDV_ROOT:-.}
+centre: {ra: 65.10584, dec: -32.83086}
+rmax_deg: 1.12            # disk radius + patch half-diagonal margin
+
+region:
+  kind: disk
+  radius_deg: 1.0
+  n_sample: 200000
+  seed: 1
+  require_vis_coverage: true
+
+paths:
+  chips_dir: work/eri6_1deg/chips
+  patches_csv: data/eri6_1deg/patches.csv
+  results_dir: results/eri6_1deg
+
+frame_sets:
+  - name: all
+    raw_dir: data/eri6_1deg/raw
+    frames_csv: data/eri6_1deg/frames.csv
+    fetch_log: data/eri6_1deg/fetch.log
+
+frame_select:
+  pad_deg: 0.6                            # TAP cone = radius + pad (frames are ~0.7 deg wide)
+  filters: [VIS, NIR_J, NIR_H]
+
+mosaics:
+  dir: data/eri6_1deg/mosaic
+  csv: data/eri6_1deg/mosaics_query.csv
+  tiling: wide
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/eri6_1deg/mer/EUC_MER_FINAL-CAT_*.fits
+
+depths:
+  all: {observations: null, work_dir: work/eri6_1deg, out: results/eri6_1deg/eri6_1deg_dolphot.parquet}
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR}
+  maxnimg: 256                            # set to 128 if EDV_DOLPHOT_DIR is a MAXNIMG=128 build
+
+margin_arcmin: 0.4
+margin_overrides: {t102037375_00: 0.5}    # NaN crash at 0.4' in the original run
+frame_pad: {VISJ: 1.0, H: 1.2}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true                            # needed for artificial-star tests
+
+cores:
+  prep_nproc: 8
+  sky_threads: 4
+  jobs: 2
+  threads: 16
+queue:
+  wait_for_stage_a: false
+
+# Disk: the gondor run used 655 GB of raw frames (VIS 614 + H 41) + 250 GB of chips, ~0.9 TB in all.
+# Uncomment if the disk cannot hold that at once (configs/README.md):
+# stream: {enabled: true, chunk: tile, max_raw_gb: 400, lookahead: 1, delete_mosaics: false}
+
+scheduler: {kind: local}
+
+merge:
+  nproc: 32
+  noise_match_sigma: null
+
+sfd:
+  map: ${EDV_SFD_MAP:-maps/sfd98_ebv_equ_nest_n2048.fits}   # relative = under root
+  python: ${EDV_SFD_PYTHON:-}             # empty = this python (needs healpy)

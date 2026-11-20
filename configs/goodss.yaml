@@ -5,7 +5,7 @@
 #   B = 2955 + 6125        ~ median Eri VI patch
 #   C = 2955 + 2956 + 6125 ~ 90th percentile
 name: goodss
-root: /astro/store/shire/pferguso/projects/euclid/dr1/dolphot     # relative paths below are resolved against this
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}     # relative paths below are resolved against this
 centre: {ra: 53.12, dec: -27.80}
 rmax_deg: 0.45            # stage A drops chips whose centre is farther than this from the centre
 
@@ -41,7 +41,7 @@ depths:
   C: {observations: [2955, 2956, 6125],  work_dir: work/goodss_C}
 
 dolphot:
-  dir: /astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256   # identical to dolphot3.1 except MAXNIMG=256
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}   # identical to dolphot3.1 except MAXNIMG=256
   maxnimg: 256                                                        # depth B/C patches exceed 127 images
 
 margin_arcmin: 0.4
@@ -61,5 +61,5 @@ merge:
   noise_match_sigma: 0.00266             # degrade the deep MER mosaic to the Eri VI robust pixel sigma (30-patch median)
 
 sfd:
-  map: /astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits
-  python: /astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python    # an env with healpy
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}    # an env with healpy

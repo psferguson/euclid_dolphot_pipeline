@@ -28,6 +28,28 @@ Every relative path is resolved against `root` (default: the directory the comma
 are used as they are. `work` (the parent of `paths.chips_dir`) also receives the stage logs (`select.log`, `fetch.log`,
 `prep.log`, `queue.log`, `merge_<depth>.log`, `stream.log`, `stream_ledger.csv`, `condor/`).
 
+## Running on another machine
+
+The shipped configs record gondor paths, but every machine-specific path can be overridden from the environment (no file
+edits), and any YAML string may use `${VAR}` / `${VAR:-default}`:
+
+| variable | overrides | notes |
+|---|---|---|
+| `EDV_ROOT` | `root` | where `data/`, `work/`, `results/` are created |
+| `EDV_DOLPHOT_DIR` | `dolphot.dir` | DOLPHOT 3.1 + Euclid module install prefix (check `dolphot.maxnimg` matches the build) |
+| `EDV_SFD_MAP` | `sfd.map` | copy `sfd98_ebv_equ_nest_n2048.fits` (200 MB) or make it with `scripts/build_sfd_map.py` |
+| `EDV_SFD_PYTHON` | `sfd.python` | set to an empty string to use the current python (then `pip install healpy`) |
+
+`eri6_1deg.yaml` describes the original gondor run (two download batches and a MER parquet from another project), so on a
+machine with none of the data use `eri6_1deg_fresh.yaml`, which downloads everything itself:
+
+```bash
+export EDV_ROOT=/data/big/euclid_dolphot EDV_DOLPHOT_DIR=/path/to/dolphot3.1_n256 EDV_SFD_PYTHON=
+mkdir -p $EDV_ROOT/maps && scp gondor:/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits $EDV_ROOT/maps/
+edv-run-field --config configs/eri6_1deg_fresh.yaml --dry-run
+nohup edv-run-field --config configs/eri6_1deg_fresh.yaml --yes > eri6.out 2>&1 &
+```
+
 ## Concepts
 
 * **Depth** = a subset of observation ids processed as one independent run (own work directory, own patch outputs, own merged
