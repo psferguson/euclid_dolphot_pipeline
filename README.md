@@ -63,8 +63,10 @@ conda env create -f environment.yml && conda activate dolphot
 # 2. copy and edit a field config (paths, centre, depths, DOLPHOT dir, core budget)
 cp configs/goodss.yaml configs/myfield.yaml
 
-# 3. run the stages
-edv select-frames --config configs/myfield.yaml --footprints data/myfield/footprints.csv --mosaics   # frame tables (pyvo, network)
+# 3. run everything (select -> fetch -> prep -> patches -> queue -> merge; restartable):
+edv run-field --config configs/myfield.yaml --dry-run && edv run-field --config configs/myfield.yaml --yes
+#    or the stages one by one (nothing has to exist beforehand: each stage writes what the next reads):
+edv select-frames --config configs/myfield.yaml --mosaics --mer             # WRITES the frame/mosaic/MER tables (pyvo, network)
 edv fetch         --config configs/myfield.yaml                              # download frames; --mosaics for the mosaics
 edv prep-frames   --config configs/myfield.yaml                              # stage A
 edv patches       --config configs/myfield.yaml                              # patch layout

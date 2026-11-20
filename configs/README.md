@@ -41,7 +41,9 @@ edits), and any YAML string may use `${VAR}` / `${VAR:-default}`:
 | `EDV_SFD_PYTHON` | `sfd.python` | set to an empty string to use the current python (then `pip install healpy`) |
 
 `eri6_1deg.yaml` describes the original gondor run (two download batches and a MER parquet from another project), so on a
-machine with none of the data use `eri6_1deg_fresh.yaml`, which downloads everything itself:
+machine with none of the data use `eri6_1deg_fresh.yaml`, which downloads everything itself. `eri5_2deg.yaml`,
+`ecdfs.yaml` and configs from `edv-new-field` already start from nothing; only the environment variables are needed
+(e.g. replace `eri6_1deg_fresh` by `eri5_2deg` below: 854 patches, ~2 TB downloaded, streamed 400 GB at a time).
 
 ```bash
 export EDV_ROOT=/data/big/euclid_dolphot EDV_DOLPHOT_DIR=/path/to/dolphot3.1_n256 EDV_SFD_PYTHON=
