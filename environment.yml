@@ -1,0 +1,22 @@
+# Python environment for the pipeline code (not for building DOLPHOT; see INSTALL.md).
+# Reference: the `dolphot` env on the Washington astro cluster (python 3.12).
+name: dolphot
+channels:
+  - conda-forge
+dependencies:
+  - python=3.12
+  - numpy
+  - pandas
+  - pyarrow
+  - astropy
+  - scipy
+  - matplotlib
+  - pyyaml
+  - pyvo        # ESA TAP queries (frame selection only)
+  - astroquery  # optional
+  - pip
+  - pip:
+      - -e .
+# healpy is needed only for the SFD98 E(B-V) lookup in the merge and for healpix depth maps.
+# The reference setup keeps it in a separate env and calls it through a subprocess
+# (config key sfd.python). To install it in this env instead:  conda install -c conda-forge healpy

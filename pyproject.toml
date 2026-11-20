@@ -1,0 +1,27 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "euclid_dolphot"
+version = "0.1.0"
+description = "DOLPHOT 3.1 + Euclid module pipeline for Euclid DR1 calibrated frames (VIS + NISP J, H forced)"
+requires-python = ">=3.10"
+dependencies = ["numpy", "pandas", "pyarrow", "astropy", "scipy", "matplotlib", "pyyaml"]
+
+[project.optional-dependencies]
+tap = ["pyvo"]
+sfd = ["healpy"]
+
+[project.scripts]
+edv = "euclid_dolphot.__main__:main"
+edv-select-frames = "euclid_dolphot.__main__:main_select_frames"
+edv-fetch = "euclid_dolphot.__main__:main_fetch"
+edv-prep-frames = "euclid_dolphot.__main__:main_prep_frames"
+edv-patches = "euclid_dolphot.__main__:main_patches"
+edv-run-patch = "euclid_dolphot.__main__:main_run_patch"
+edv-queue = "euclid_dolphot.__main__:main_queue"
+edv-merge = "euclid_dolphot.__main__:main_merge"
+
+[tool.setuptools]
+packages = ["euclid_dolphot"]

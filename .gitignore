@@ -1,0 +1,19 @@
+# data and work products
+data/
+work/
+results/
+raw/
+*.fits
+*.fits.gz
+*.phot
+*.phot.*
+*.parquet
+*.hsp
+*.npy
+*.log
+# python
+__pycache__/
+*.egg-info/
+.ipynb_checkpoints/
+build/
+dist/

@@ -1,0 +1,40 @@
+--- dolphot3.1_backup_20261119/dolphot.c	2026-10-09 12:32:57.000000000 -0700
++++ dolphot3.1/dolphot.c	2026-11-19 09:07:06.832861812 -0800
+@@ -4306,6 +4306,9 @@
+ #undef TOL
+ 
+ #define ITMAX 10000
++// Euclid local patch (2026-11-19): when set, powell() returns its current best fit at ITMAX instead of exiting.
++// Used only for the reference-image WCS polynomial fit, whose starting guess is already ~1e-4 px.
++static int powell_soft=0;
+ void powell(float p[], float **xi, int n, float ftol, int *iter, float *fret,
+ 	    float (*func)(float [],int), int img)
+ {
+@@ -4336,7 +4339,16 @@
+ 			free_vector(pt,1,n);
+ 			return;
+ 		}
+-		if (*iter == ITMAX) nrerror("powell exceeding maximum iterations.");
++		if (*iter == ITMAX) {
++			if (powell_soft) {
++				printf("WARNING: powell reached max iterations; keeping current fit\n");
++				free_vector(xit,1,n);
++				free_vector(ptt,1,n);
++				free_vector(pt,1,n);
++				return;
++			}
++			nrerror("powell exceeding maximum iterations.");
++		}
+ 		for (j=1;j<=n;j++) {
+ 			ptt[j]=2.0*p[j]-pt[j];
+ 			xit[j]=p[j]-pt[j];
+@@ -4639,7 +4651,9 @@
+       for (j=1;j<=40;j++) xi[i][j]=0.;
+       xi[i][i]=1.;
+    }
++   powell_soft=1;
+    powell(p-1,xi,40,1.e-8,&i,&rv,&aminfuncWCSref,REFIMG);
++   powell_soft=0;
+    printf("rmsf = %f\n",0.2*sqrt(aminfuncWCSref(p-1,REFIMG)));
+    fflush(stdout);
+    for (i=0;i<40;i++) wcs[REFIMG][40+i] = p[i]/Align45scale[i%20+1];

@@ -1,0 +1,67 @@
+# 1-degree-radius field around the dwarf galaxy Eridanus VI (wide survey): VIS + NISP J joint, H forced.
+# One depth ("all"): every observation covering a patch is used (6-16 VIS frames per patch).
+name: eri6_1deg
+root: /astro/store/shire/pferguso/projects/euclid/dr1/dolphot
+centre: {ra: 65.10584, dec: -32.83086}
+rmax_deg: 1.12            # disk radius + patch half-diagonal margin
+
+region:
+  kind: disk
+  radius_deg: 1.0
+  n_sample: 200000
+  seed: 1
+  require_vis_coverage: true             # no patches where no VIS footprint covers the disk
+
+paths:
+  chips_dir: work/eri6_1deg/chips
+  patches_csv: data/eri6_1deg/patches.csv
+  results_dir: results/eri6_1deg
+
+frame_sets:                              # VIS+J and H were downloaded separately; same chip pool
+  - name: visj
+    raw_dir: data/eri6_1deg/raw
+    frames_csv: data/eri6_1deg/frames_1deg.csv
+    footprints_csv: data/eri6_1deg/footprints.csv
+    fetch_log: data/eri6_1deg/fetch.log
+  - name: h
+    raw_dir: data/eri6_1deg_H/raw
+    frames_csv: data/eri6_1deg_H/frames_1deg.csv
+    footprints_csv: data/eri6_1deg_H/footprints.csv
+    fetch_log: data/eri6_1deg_H/fetch.log
+
+mosaics:
+  dir: data/eri6_1deg/mosaic
+  csv: data/eri6_1deg/mosaics_query.csv
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  parquet: data/cand65/cone_2p2deg/mer_full_r2p2.parquet     # MER FINAL catalogue of the tiles within 2.2 deg
+
+depths:
+  all: {observations: null, work_dir: work/eri6_1deg, out: results/eri6_1deg/eri6_1deg_dolphot.parquet}
+
+dolphot:
+  dir: /astro/store/shire/pferguso/software/dolphot/dolphot3.1       # MAXNIMG=128
+  maxnimg: 128
+
+margin_arcmin: 0.4
+# The production run used a different margin for one patch (env override ERI6_MARGIN: NaN crash at 0.4):
+# margin_overrides: {t102037375_00: <arcmin>}
+frame_pad: {VISJ: 1.0, H: 1.2}           # as in the production scripts (H footprint taken from J: padded)
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+
+cores:
+  prep_nproc: 8
+  sky_threads: 4
+  jobs: 2
+  threads: 32
+queue:
+  wait_for_stage_a: false                # patches start as soon as their frames are prepped
+
+merge:
+  nproc: 64
+  noise_match_sigma: null                # no noise matching: this IS the target noise
+
+sfd:
+  map: /astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits
+  python: /astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python

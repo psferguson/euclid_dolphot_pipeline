@@ -1,0 +1,65 @@
+# GOODS-S (Euclid Deep Field Fornax) validation field: same pipeline as eri6_1deg, three depths = subsets of
+# observations. HST truth region: GOODS-S ACS / CANDELS.
+# Depths (each observation = 4 VIS 560 s + 2 VIS 89.5 s + 4 J + 4 H):
+#   A = 2955               ~ the Eri VI patch itself (6 VIS + 4 J)
+#   B = 2955 + 6125        ~ median Eri VI patch
+#   C = 2955 + 2956 + 6125 ~ 90th percentile
+name: goodss
+root: /astro/store/shire/pferguso/projects/euclid/dr1/dolphot     # relative paths below are resolved against this
+centre: {ra: 53.12, dec: -27.80}
+rmax_deg: 0.45            # stage A drops chips whose centre is farther than this from the centre
+
+# Patches are the 4x4 cores (7.5') of the MER tiles that own the HST truth region
+region:
+  kind: box
+  ra: [52.995, 53.255]
+  dec: [-27.965, -27.635]
+  grid: 300
+
+paths:
+  chips_dir: work/goodss/chips             # shared chip pool (all frames)
+  patches_csv: data/goodss/patches.csv
+  results_dir: results/goodss
+
+frame_sets:
+  - name: all
+    raw_dir: data/goodss/raw
+    frames_csv: data/goodss/frames_goodss.csv     # has stc_s (footprints) in the same file
+    fetch_log: data/goodss/fetch.log
+
+mosaics:
+  dir: data/goodss/mosaic
+  csv: data/goodss/mosaics_query.csv     # built from the mosaic headers if the file does not exist
+  # DEEP-field wide-tiling stacks here; do not mix with the 15' deep-field tiling (tiles 1013xxxxx)
+
+mer:
+  fits_glob: data/goodss/mer/EUC_MER_FINAL-CAT_*.fits    # the two tile FINAL catalogues (hdu 1)
+
+depths:
+  A: {observations: [2955],              work_dir: work/goodss_A}
+  B: {observations: [2955, 6125],        work_dir: work/goodss_B}
+  C: {observations: [2955, 2956, 6125],  work_dir: work/goodss_C}
+
+dolphot:
+  dir: /astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256   # identical to dolphot3.1 except MAXNIMG=256
+  maxnimg: 256                                                        # depth B/C patches exceed 127 images
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.2, H: 1.2}          # footprint test uses (core+margin) * pad when choosing frames
+ref: {scale: 1960, bkg: 0, rn: 3.2}     # euclidprocmosaic 1960 0 3.2
+
+cores:                                   # core budget = jobs x threads (+ prep_nproc x sky_threads during stage A)
+  prep_nproc: 8
+  sky_threads: 4
+  jobs: 4
+  threads: 24
+queue:
+  wait_for_stage_a: true                 # nothing starts until all frames are prepped
+
+merge:
+  nproc: 16
+  noise_match_sigma: 0.00266             # degrade the deep MER mosaic to the Eri VI robust pixel sigma (30-patch median)
+
+sfd:
+  map: /astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits
+  python: /astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python    # an env with healpy
