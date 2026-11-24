@@ -81,6 +81,8 @@ class Config:
     scheduler: dict = field(default_factory=lambda: {"kind": "local"})
     stream: dict = field(default_factory=lambda: {"enabled": False})
     keep_psf: bool = True                 # keep <name>.phot.<i>.psf.fits (needed by DOLPHOT's FakeStars mode)
+    two_pass: dict = field(default_factory=lambda: {"enabled": False})   # see run_patch.py / configs/README.md
+    log_dir: Optional[str] = None         # stage logs; default = parent of chips_dir
 
     # -- derived -------------------------------------------------------------------------------------------------
     @property
@@ -100,8 +102,8 @@ class Config:
 
     @property
     def work_dir(self) -> str:
-        """Common work directory (parent of the chip pool): stage logs go here."""
-        return os.path.dirname(self.chips_dir)
+        """Common work directory: stage logs go here (``paths.log_dir``, default the parent of the chip pool)."""
+        return self.log_dir or os.path.dirname(self.chips_dir)
 
     @property
     def bin_dir(self) -> Optional[str]:
@@ -216,5 +218,11 @@ def load_config(path: str) -> Config:
     if cfg.mosaic_tiling not in ("wide", "deep", "any"):
         raise ValueError(f"mosaics.tiling must be wide|deep|any, got {cfg.mosaic_tiling!r}")
     cfg.keep_psf = bool(c.get("keep_psf", True))
+    cfg.log_dir = P(paths.get("log_dir"))
+    tp = dict(c.get("two_pass") or {})
+    tp["enabled"] = bool(tp.get("enabled", False))
+    if tp.get("pass1_from"):
+        tp["pass1_from"] = P(tp["pass1_from"])
+    cfg.two_pass = tp
     cfg.margin_overrides = {str(k): float(v) for k, v in cfg.margin_overrides.items()}
     return cfg

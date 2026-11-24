@@ -1,0 +1,92 @@
+# Reticulum II 1-degree field, TWO-PASS DOLPHOT (arXiv:2611.10127 §V). Companion of ret2_1deg.yaml (the single-pass
+# run): same frames, chip pool, patches and parameters; pass 1 is NOT rerun here, two_pass.pass1_from points at
+# ret2_1deg's finished patches (reference images and .phot symlinked, image lists checked), then pass 2 with bona fide
+# pass-1 stars as psfstars/alignstars, the forced H pass on the pass-2 list, and the merge into a SEPARATE catalogue:
+#   single pass: results/ret2_1deg/ret2_1deg_dolphot.parquet        (ret2_1deg.yaml)
+#   two pass   : results/ret2_1deg/ret2_1deg_2pass_dolphot.parquet  (this file)
+# Order (on the same machine, chips must still exist, i.e. ret2_1deg not streamed / not cleaned up):
+#   edv run-field --config configs/ret2_1deg.yaml --yes >> ret2.out 2>&1
+#   edv run-field --config configs/ret2_1deg_2pass.yaml --steps queue,merge --yes >> ret2_2pass.out 2>&1
+# Cost: pass 2 ~ same as ret2_1deg's VIS+J pass; the extra H pass is ~10% of that.
+name: ret2_1deg_2pass
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
+centre: {ra: 53.92560, dec: -54.04920}
+rmax_deg: 1.120            # stage A keeps chips whose centre is within this of the centre (region half-diagonal/radius + 0.12)
+
+region:
+  kind: disk
+  radius_deg: 1.0
+  n_sample: 400000
+  seed: 1
+  require_vis_coverage: true
+
+paths:
+  chips_dir: work/ret2_1deg/chips
+  patches_csv: data/ret2_1deg/patches.csv
+  results_dir: results/ret2_1deg
+  log_dir: work/ret2_1deg_2pass           # stage logs here, not in work/ret2_1deg (the single-pass run's logs)
+
+frame_sets:
+  - name: all
+    raw_dir: data/ret2_1deg/raw
+    frames_csv: data/ret2_1deg/frames.csv
+    fetch_log: data/ret2_1deg/fetch.log
+
+frame_select:
+  pad_deg: 0.6                            # TAP cone = radius + pad (frames are ~0.7 deg wide)
+  filters: [VIS, NIR_J, NIR_H]            # no Y
+
+mosaics:
+  dir: data/ret2_1deg/mosaic
+  csv: data/ret2_1deg/mosaics_query.csv
+  tiling: wide                            # 102xxxxxx, 32' tiles (30' cores); deep-field tiling is not supported
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/ret2_1deg/mer/EUC_MER_FINAL-CAT_*.fits      # filled by `edv fetch --mer`
+
+depths:
+  all: {observations: null, work_dir: work/ret2_1deg_2pass, out: results/ret2_1deg/ret2_1deg_2pass_dolphot.parquet}
+
+two_pass:
+  enabled: true
+  pass1_from: work/ret2_1deg/patches        # the single-pass run of ret2_1deg.yaml
+  # PSF/alignment star selection (euclid_dolphot/psfstars.py; defaults, as for eri6_1deg_2pass)
+  nmin: 150                                # relax the overall S/N cut (65 -> 50 -> 35 -> 25) until >= nmin stars
+  snr_band: 10.0                           # S/N in every filter
+  sharp_min: -0.04
+  sharp_max: 0.3
+  crowd: 0.5
+  min_stars: 10                            # fail the patch if fewer PSF stars than this
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}
+  maxnimg: 256
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.0, H: 1.2}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true                            # pass-2 PSFs (ASTs: use dolphot_p2.param); keep <name>.phot.<i>.psf.fits (needed for artificial-star tests)
+
+cores:                                    # for the 112-core machine, alongside eri5_2deg at 2 x 16 = 32:
+  prep_nproc: 4                           # stage A 4 x 4 = 16
+  sky_threads: 4
+  jobs: 6                                 # stage B 6 x 10 = 60  -> ~76 + eri5's 32 = ~108 of 112
+  threads: 10
+queue:
+  wait_for_stage_a: false
+
+# stream:                                 # chunked mode for large fields (edv-run-field --chunked)
+#   enabled: true
+#   chunk: tile
+#   max_raw_gb: 400
+#   lookahead: 1
+# scheduler: {kind: local}               # or condor, see configs/README.md
+
+merge:
+  nproc: 16
+  noise_match_sigma: null
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}

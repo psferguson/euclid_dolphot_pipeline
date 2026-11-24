@@ -1,0 +1,87 @@
+# Eridanus VI 1-degree field, TWO-PASS DOLPHOT (arXiv:2611.10127 §V): same frames, chips, patches and parameters as
+# eri6_1deg.yaml, plus a second VIS+J pass that uses bona fide stars from pass 1 as psfstars/alignstars, then the forced
+# H pass on the pass-2 catalogue, then the merge.
+# Pass 1 is NOT rerun: two_pass.pass1_from points at the finished single-pass production run (work/eri6_1deg/patches),
+# whose reference images and .phot are symlinked; only pass 2 + H run here (new work dir, new catalogue).
+#   edv-run-field --config configs/eri6_1deg_2pass.yaml --steps queue,merge --dry-run
+#   nohup edv-run-field --config configs/eri6_1deg_2pass.yaml --steps queue,merge --yes > eri6_2pass.out 2>&1 &
+# Cost (from the production DONE markers): pass 1 took ~2070 core-h for 232 patches, H ~220 core-h; pass 2 costs about
+# the same as pass 1, so ~1500-2300 core-h in all (fewer threads per job is more efficient) -> ~1.5-2 days on 45 cores.
+name: eri6_1deg_2pass
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
+centre: {ra: 65.10584, dec: -32.83086}
+rmax_deg: 1.12            # disk radius + patch half-diagonal margin
+
+region:
+  kind: disk
+  radius_deg: 1.0
+  n_sample: 200000
+  seed: 1
+  require_vis_coverage: true             # no patches where no VIS footprint covers the disk
+
+paths:
+  chips_dir: work/eri6_1deg/chips
+  patches_csv: data/eri6_1deg/patches.csv
+  results_dir: results/eri6_1deg
+  log_dir: work/eri6_1deg_2pass           # stage logs here, not in work/eri6_1deg (the production run's logs)
+
+frame_sets:                              # VIS+J and H were downloaded separately; same chip pool
+  - name: visj
+    raw_dir: data/eri6_1deg/raw
+    frames_csv: data/eri6_1deg/frames_1deg.csv
+    footprints_csv: data/eri6_1deg/footprints.csv
+    fetch_log: data/eri6_1deg/fetch.log
+  - name: h
+    raw_dir: data/eri6_1deg_H/raw
+    frames_csv: data/eri6_1deg_H/frames_1deg.csv
+    footprints_csv: data/eri6_1deg_H/footprints.csv
+    fetch_log: data/eri6_1deg_H/fetch.log
+
+mosaics:
+  dir: data/eri6_1deg/mosaic
+  csv: data/eri6_1deg/mosaics_query.csv
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  parquet: data/cand65/cone_2p2deg/mer_full_r2p2.parquet     # MER FINAL catalogue of the tiles within 2.2 deg
+
+depths:
+  all: {observations: null, work_dir: work/eri6_1deg_2pass, out: results/eri6_1deg/eri6_1deg_2pass_dolphot.parquet}
+
+two_pass:
+  enabled: true
+  pass1_from: work/eri6_1deg/patches       # reuse the production single-pass run as pass 1 (image lists are checked)
+  # PSF/alignment star selection (euclid_dolphot/psfstars.py; defaults shown)
+  nmin: 150                                # relax the overall S/N cut (65 -> 50 -> 35 -> 25) until >= nmin stars
+  snr_band: 10.0                           # S/N in every filter
+  sharp_min: -0.04
+  sharp_max: 0.3
+  crowd: 0.5
+  min_stars: 10                            # fail the patch if fewer PSF stars than this
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1}       # MAXNIMG=128
+  maxnimg: 128
+
+keep_psf: true                           # pass-2 PSF files, for artificial-star tests (use dolphot_p2.param)
+margin_arcmin: 0.4
+# One production patch was rerun with a 0.5' margin after a NaN crash at 0.4' (recorded in its patch.json):
+margin_overrides: {t102037375_00: 0.5}
+frame_pad: {VISJ: 1.0, H: 1.2}           # as in the production scripts (H footprint taken from J: padded)
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+
+cores:                                   # 8 x 12 = 96 cores (user request 2026-11-23, after the arnor reboot)
+  prep_nproc: 8
+  sky_threads: 4
+  jobs: 8
+  threads: 12
+queue:
+  wait_for_stage_a: false                # patches start as soon as their frames are prepped
+
+merge:
+  nproc: 64
+  noise_match_sigma: null                # no noise matching: this IS the target noise
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}

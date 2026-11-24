@@ -10,6 +10,14 @@ H     Forced warm start on the NISP-H chips only. The source list (``xytfile``: 
       fails if the row counts differ and the merge re-checks the x,y columns.
       Output: <work>/patches_H/<name>/<name>.phot and DONE.
 
+Two-pass VISJ (``two_pass: {enabled: true}``; arXiv:2611.10127 §V): pass 1 is the run above, written as
+      ``<name>_p1.phot``; bona fide stars from it (``psfstars.select``) become ``psfstars``/``alignstars`` of pass 2
+      (``dolphot_p2.param``, ``psfoff = 0``), a full re-run that refines the PSF residuals, aperture corrections and
+      alignment. Pass 2 is written as ``<name>.phot``, so the H pass, the merge and the ASTs read it unchanged (ASTs
+      must use ``dolphot_p2.param``). With ``two_pass.pass1_from: <dir>`` an existing single-pass run
+      (``<dir>/<name>/<name>.phot`` + DONE, e.g. the production ``patches`` directory) is reused as pass 1: its
+      ``ref_vis(.sky).fits`` and .phot are symlinked, so only pass 2 runs. The image list is checked against it.
+
 Chips are not copied: the patch directory holds symlinks into the shared chip pool (stage A). Residual images
 written by DOLPHOT are deleted after the run; PSF images (``<name>.phot.<i>.psf.fits``) are kept unless
 ``keep_psf: false`` (DOLPHOT's FakeStars artificial-star mode re-reads them).  ``runnable()`` says whether every frame touching the patch has finished
@@ -20,6 +28,7 @@ from __future__ import annotations
 import glob
 import json
 import os
+import re
 import subprocess
 import time
 
@@ -194,11 +203,18 @@ class PatchRunner:
         if os.path.exists(f"{d}/DONE"):
             return "done"
         t0 = time.time()
+        two = band == "VISJ" and self.cfg.two_pass.get("enabled", False)
+        if two and self.cfg.two_pass.get("pass1_from"):
+            self._link_pass1(name, d)                 # before setup: setup then keeps the linked reference image
         d, n, nin = self.setup(name, band)
         env = dict(os.environ, OMP_NUM_THREADS=str(threads))
+        param, note = "dolphot.param", ""
+        if two:
+            note = " " + self._pass1_and_psfstars(name, d, env)
+            param = "dolphot_p2.param"
         # cwd = patch dir and bare file names (long-path rule); only argv[0] is absolute
         with open(f"{d}/{name}.log", "w") as lg:
-            rc = subprocess.run([self.cfg.dolphot_bin, f"{name}.phot", "-pdolphot.param"], cwd=d, stdout=lg,
+            rc = subprocess.run([self.cfg.dolphot_bin, f"{name}.phot", f"-p{param}"], cwd=d, stdout=lg,
                                 stderr=subprocess.STDOUT, env=env).returncode
         if rc != 0 or not os.path.exists(f"{d}/{name}.phot"):
             raise RuntimeError(f"{name}/{self.depth.name}/{band}: dolphot rc={rc}, see {d}/{name}.log")
@@ -210,6 +226,48 @@ class PatchRunner:
         nout = sum(1 for _ in open(f"{d}/{name}.phot"))
         if nin is not None and nout != nin:
             raise RuntimeError(f"{name}/{self.depth.name}/H: {nout} H rows != {nin} input stars")
-        msg = f"nimg={n} nstar={nout} wall={time.time() - t0:.0f}s threads={threads}"
+        msg = f"nimg={n} nstar={nout} wall={time.time() - t0:.0f}s threads={threads}{note}"
         open(f"{d}/DONE", "w").write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}\n")
         return msg
+
+    # -- two-pass helpers -------------------------------------------------------------------------------------
+    def _link_pass1(self, name, d):
+        """Reuse an existing single-pass run as pass 1: symlink its reference image and .phot into ``d``."""
+        p1 = os.path.realpath(f"{self.cfg.two_pass['pass1_from']}/{name}")
+        if not os.path.exists(f"{p1}/DONE"):
+            raise RuntimeError(f"{name}: two_pass.pass1_from has no finished run ({p1}/DONE missing)")
+        os.makedirs(d, exist_ok=True)
+        for src, dst in [("ref_vis.fits", "ref_vis.fits"), ("ref_vis.sky.fits", "ref_vis.sky.fits"),
+                         (f"{name}.phot", f"{name}_p1.phot"), (f"{name}.phot.columns", f"{name}_p1.phot.columns")]:
+            if not os.path.lexists(f"{d}/{dst}"):
+                os.symlink(os.path.realpath(f"{p1}/{src}"), f"{d}/{dst}")
+
+    def _pass1_and_psfstars(self, name, d, env):
+        """Pass 1 (unless reused), PSF-star selection and dolphot_p2.param. Returns a note for the DONE line."""
+        from . import psfstars
+        tp = self.cfg.two_pass
+        if tp.get("pass1_from"):
+            p1 = os.path.realpath(f"{tp['pass1_from']}/{name}")
+            img = lambda f: [l.split("=", 1)[1].strip() for l in open(f) if re.match(r"^\s*img\d+_file\s*=", l)]
+            if img(f"{d}/dolphot.param") != img(f"{p1}/dolphot.param"):
+                raise RuntimeError(f"{name}: image list differs from the pass-1 run in {p1} (margin/frames changed?)")
+            src = f"pass1=linked:{p1}"
+        else:
+            if not os.path.exists(f"{d}/P1DONE"):
+                with open(f"{d}/{name}_p1.log", "w") as lg:
+                    rc = subprocess.run([self.cfg.dolphot_bin, f"{name}_p1.phot", "-pdolphot.param"], cwd=d, stdout=lg,
+                                        stderr=subprocess.STDOUT, env=env).returncode
+                if rc != 0 or not os.path.exists(f"{d}/{name}_p1.phot"):
+                    raise RuntimeError(f"{name}: pass 1 dolphot rc={rc}, see {d}/{name}_p1.log")
+                for f in glob.glob(f"{d}/{name}_p1.phot.*.res.fits") + glob.glob(f"{d}/{name}_p1.phot.*.psf.fits"):
+                    os.remove(f)
+                open(f"{d}/P1DONE", "w").write(time.strftime("%Y-%m-%d %H:%M:%S") + "\n")
+            src = "pass1=own"
+        coo = f"{name}_psfstars.coo"
+        nps, smin, txt = psfstars.select(f"{d}/{name}_p1.phot", f"{d}/{coo}", **tp)
+        open(f"{d}/{name}_psfstars.log", "w").write(txt + "\n")
+        if nps < int(tp.get("min_stars", 10)):
+            raise RuntimeError(f"{name}: only {nps} PSF stars from pass 1 (min_stars {tp.get('min_stars', 10)}); "
+                               f"see {d}/{name}_psfstars.log")
+        psfstars.pass2_param(f"{d}/dolphot.param", f"{d}/dolphot_p2.param", coo)
+        return f"{src} psfstars={nps} (S/N>={smin})"
