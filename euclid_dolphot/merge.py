@@ -152,18 +152,22 @@ def do_patch(name, with_mer=True, with_ring=True):
         df[f"mag_{b}"] = col(mc[0]).astype(np.float32)
         for kk, n in PERF:
             df[f"{kk}_{b}"] = col(f"{n}, {f}").astype(np.int8 if kk == "flag" else np.float32)
-    # H band: forced (warm-start) run in patches_H/<name>, same star order as the VIS+J .phot
+    # forced band(s): warm-start run in patches_H/<name> (the "H" role; filters from cfg.bands["H"], NIR_H by default,
+    # NIR_J when bands = {VISJ: [VIS, NIR_H], H: [NIR_J]}), same star order as the joint .phot
     hdir = f"{W}/patches_H/{name}"
     if os.path.exists(f"{hdir}/DONE"):
         hp, hdesc = read_phot(hdir, name)
         if len(hp) != n_all or not np.array_equal(hp[:, 2:4], np.r_[ph_all_xy]):
-            raise RuntimeError(f"{name}: H rows do not line up with VIS+J rows")
+            raise RuntimeError(f"{name}: forced-run rows do not line up with the joint-run rows")
         hp = hp[own]
         hcol = lambda n: hp[:, hdesc.index(n)]
-        mc = [d for d in hdesc if re.match(r"Instrumental (AB|VEGA)MAG magnitude, NISP_H$", d)]
-        df["mag_H"] = hcol(mc[0]).astype(np.float32)
-        for kk, n in PERF:
-            df[f"{kk}_H"] = hcol(f"{n}, NISP_H").astype(np.int8 if kk == "flag" else np.float32)
+        for f, b in FILTERS:
+            mc = [d for d in hdesc if re.match(rf"Instrumental (AB|VEGA)MAG magnitude, {f}$", d)]
+            if not mc or f"mag_{b}" in df:
+                continue
+            df[f"mag_{b}"] = hcol(mc[0]).astype(np.float32)
+            for kk, n in PERF:
+                df[f"{kk}_{b}"] = hcol(f"{n}, {f}").astype(np.int8 if kk == "flag" else np.float32)
     sp, gal = starcut.classify(col, "paper")
     ss, _ = starcut.classify(col, "strict")
     df["star_paper"], df["star_strict"], df["galaxy"] = sp, ss, gal
@@ -245,7 +249,7 @@ def run_merge(cfg, depth=None, nproc=None, out=None):
             "ebv_sfd": "SFD98 E(B-V) at the source (raw SFD scale, nside-2048 map)",
             "mag0": "mag0_* = mag_* - R * ebv_sfd with R = " + str(sfd.R_EXT) + "; 99 = no measurement",
             "ebv": "MER GAL_EBV of the matched/nearest MER source (different scale; prefer ebv_sfd)",
-            "H": "mag_H etc.: forced warm-start H-only run at the VIS+J positions"}
+            "bands": f"joint fit: {cfg.bands['VISJ']}; forced warm-start run at the joint-fit positions: {cfg.bands['H']}"}
     import pyarrow as pa
     import pyarrow.parquet as pq
     tab = pa.Table.from_pandas(cat, preserve_index=False)
