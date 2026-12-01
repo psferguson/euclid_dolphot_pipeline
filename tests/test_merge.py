@@ -81,3 +81,22 @@ def test_pass_default_two_pass(tmp_path, make_config):
     setup_patch(tmp_path, cfg)
     _, df, *_ = M.do_patch("t102000001_12", with_mer=False, with_ring=False)
     assert (df["pass"] == 2).all()
+
+
+def test_forced_y_role_columns(tmp_path, make_config):
+    """H: [NIR_H, NIR_Y] -> two forced passes (patches_H, patches_Y); the merge adds mag_H and mag_Y."""
+    cfg = make_config(bands={"VISJ": ["VIS", "NIR_J"], "H": ["NIR_H", "NIR_Y"]},
+                      frame_select={"filters": ["VIS", "NIR_J", "NIR_H", "NIR_Y"]})
+    assert cfg.forced_roles == ["H", "Y"]
+    setup_patch(tmp_path, cfg)                                     # writes patches_H with NISP_H
+    W = cfg.depth().work_dir
+    vis = f"{W}/patches/t102000001_12/t102000001_12.phot"
+    a = np.loadtxt(vis)
+    y = f"{W}/patches_Y/t102000001_12"
+    os.makedirs(y)
+    write_phot(f"{y}/t102000001_12.phot", filters=("NISP_Y",), n=len(a), x=a[:, 2], y=a[:, 3], mag=22.7)
+    open(f"{y}/DONE", "w").write("x")
+    _, df, *_ = M.do_patch("t102000001_12", with_mer=False, with_ring=False)
+    assert np.allclose(df.mag_Y, 22.7) and np.allclose(df.mag_H, 23) and {"snr_Y", "flag_Y", "sharp_Y"} <= set(df.columns)
+    from euclid_dolphot import sfd
+    assert sfd.R_EXT["YE"] == 0.98

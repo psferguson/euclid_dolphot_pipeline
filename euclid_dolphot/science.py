@@ -12,7 +12,7 @@ star_complete  DOLPHOT-only 'complete' star classifier fitted on GOODS-S with HS
                (``recentre_single_pass``, default true): the single-pass locus moves from patch to patch (GOODS-S 0.085;
                Fornax 7 -0.00..0.15; Eri V 0.05..0.15; Ret II core ~0.01 vs ~0.06 outside), and the fixed window kept 34 %
                of likely Ret II members against 75 % recentred.
-sharp_zp       per-patch median sharp_I of bright MER-confirmed stars (19 < I < 23.5, MER point_like_prob > 0.9,
+sharp_zp       per-patch median sharp_I of bright MER-confirmed stars (19 <= I <= 23.5, MER point_like_prob > 0.9,
                star_paper); patches with fewer than ``sharp_zp_min_stars`` (15) such stars get the median over patches.
                Written for every row (two-pass rows: the fixed MU0 used). ``sharp_zp_nstar`` = stars used (0 = filled).
 stars_v        star_complete & ~(matched to MER within 0.2" & mer_point_like_prob <= ``mer_veto_plp`` (0.05)): the
@@ -79,7 +79,7 @@ def sharp_zp(df, sc=None):
     sc = {**DEFAULTS, **(sc or {})}
     lo, hi = sc["sharp_zp_mag"]
     with np.errstate(invalid="ignore"):
-        k = ((df.mag_I > lo) & (df.mag_I < hi) & (df.mer_object_id != 0) & (df.mer_point_like_prob > sc["sharp_zp_plp"])
+        k = (df.mag_I.between(lo, hi) & (df.mer_object_id != 0) & (df.mer_point_like_prob > sc["sharp_zp_plp"])
              & df.star_paper.astype(bool))
     g = df[k].groupby("patch").sharp_I.agg(["median", "size"])
     good = g[g["size"] >= sc["sharp_zp_min_stars"]]
