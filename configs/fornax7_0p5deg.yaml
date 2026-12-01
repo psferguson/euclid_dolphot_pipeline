@@ -1,0 +1,74 @@
+# fornax7_0p5deg: 0.5-degree-radius field around Fornax 7 (Gatto et al. Euclid DR1 new system inside the Fornax dSph; RA 38.8244,
+# Dec -33.9567, (m-M)0 ~ 20.8, r_h = 0.11'), wide survey; processed like eri6_1deg. Same as fornax7_1deg.yaml but radius 0.5 deg
+# so the field stays away from the crowded Fornax dSph body: the centre (39.997, -34.449) is 1.09 deg from Fornax 7, so the
+# nearest edge is 0.59 deg (~1.9 r_h of Fornax) instead of 0.09 deg. 2026-11-23.
+name: fornax7_0p5deg
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
+centre: {ra: 38.82440, dec: -33.95670}
+rmax_deg: 0.620            # disk radius + 0.12
+
+region:
+  kind: disk
+  radius_deg: 0.5
+  n_sample: 400000
+  seed: 1
+  require_vis_coverage: true
+
+paths:
+  chips_dir: work/fornax7_0p5deg/chips
+  patches_csv: data/fornax7_0p5deg/patches.csv
+  results_dir: results/fornax7_0p5deg
+
+frame_sets:
+  - name: all
+    raw_dir: data/fornax7_0p5deg/raw
+    frames_csv: data/fornax7_0p5deg/frames.csv
+    fetch_log: data/fornax7_0p5deg/fetch.log
+
+frame_select:
+  pad_deg: 0.6                            # TAP cone = radius + pad (frames are ~0.7 deg wide)
+  filters: [VIS, NIR_J, NIR_H]            # no Y
+
+mosaics:
+  dir: data/fornax7_0p5deg/mosaic
+  csv: data/fornax7_0p5deg/mosaics_query.csv
+  tiling: wide                            # 102xxxxxx, 32' tiles (30' cores); deep-field tiling is not supported
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/fornax7_0p5deg/mer/EUC_MER_FINAL-CAT_*.fits      # filled by `edv fetch --mer`
+
+depths:
+  all: {observations: null, work_dir: work/fornax7_0p5deg, out: results/fornax7_0p5deg/fornax7_0p5deg_dolphot.parquet}
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}
+  maxnimg: 256
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.0, H: 1.2}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true                            # keep <name>.phot.<i>.psf.fits (needed for artificial-star tests)
+
+cores:                                    # for the 112-core machine, alongside eri5_2deg at 2 x 16 = 32:
+  prep_nproc: 4                           # stage A 4 x 4 = 16
+  sky_threads: 4
+  jobs: 6                                 # stage B 6 x 10 = 60  -> ~76 + eri5's 32 = ~108 of 112
+  threads: 10
+queue:
+  wait_for_stage_a: false
+
+# stream:                                 # chunked mode for large fields (edv-run-field --chunked)
+#   enabled: true
+#   chunk: tile
+#   max_raw_gb: 400
+#   lookahead: 1
+# scheduler: {kind: local}               # or condor, see configs/README.md
+
+merge:
+  nproc: 16
+  noise_match_sigma: null
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}
