@@ -1,0 +1,98 @@
+# Eridanus GC pilot ENE extension, TWO-PASS DOLPHOT. Companion of eri_gc_pilot_ene.yaml (the single-pass run of the ENE
+# strip): same frames, chip pool, patches and parameters. Pass 1 is NOT rerun: two_pass.pass1_from points at
+# eri_gc_pilot_ene's finished patches, then pass 2 runs with the pass-1 PSF/alignment stars, the forced H pass on the pass-2
+# list, and the merge into a SEPARATE catalogue:
+#   single pass: results/eri_gc_pilot_ene/eri_gc_pilot_ene_dolphot.parquet        (eri_gc_pilot_ene.yaml)
+#   two pass   : results/eri_gc_pilot_ene/eri_gc_pilot_ene_2pass_dolphot.parquet  (this file)
+# Why two pass here (eridanus_gc/pilot_analysis/README.md, Ret II validation 2026-12-01): at I >= 24.5 the single-pass
+#   star_complete/stars_v background is 1.5-1.9x the two-pass one (single-pass sharp locus shifts per patch, sharp_zp
+#   0.059 +- 0.012 vs ~0 for two pass), so the go/no-go S/N ratio vs MER PLP>0.5 is 0.93 (single, fails) vs 1.14-1.16 (two
+#   pass). The ENE test (does the ENE turn-off/upper MS sit at m-M 19.64 or ~19.0?) lives at I_E 22.5-25, so it needs the
+#   cleaner catalogue. Astrometry is the same in both modes (~2 mas floor).
+# Order: after eri_gc_pilot_ene.yaml, on a machine that sees its chips (shared NFS root), with its chips not deleted
+#   (do not stream eri_gc_pilot_ene if this run is planned). Tasks start only when their single-pass patch is DONE:
+#   nohup edv run-field --config configs/eri_gc_pilot_ene_2pass.yaml --steps queue,merge --yes >> eri_gc_pilot_ene_2pass.out 2>&1 < /dev/null &
+#   edv status --config configs/eri_gc_pilot_ene_2pass.yaml
+# Cost: pass 2 ~ the single-pass VIS+J cost + ~10% for H: ~110 patches x ~8 core-h ~ 900 core-h (~8 h at 11 x 10 cores).
+# Sparse edge patches and pass-2 crashes fall back to the patch's single-pass photometry (pass = 1 column), as in
+# eri_gc_pilot_2pass.yaml.
+# Written 2026-12-01 (Claude Code), from eri_gc_pilot_2pass.yaml with the strip region and paths of eri_gc_pilot_ene.yaml.
+name: eri_gc_pilot_ene_2pass
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
+centre: {ra: 66.185608, dec: -21.186781}
+rmax_deg: 1.69
+
+region:
+  kind: strip
+  pa_deg: 65
+  phi1: [0.35, 1.45]
+  phi2: [-0.6, 0.6]
+  step_arcmin: 0.5
+  require_vis_coverage: true
+  chip_pad_deg: 0.25
+
+paths:
+  chips_dir: work/eri_gc_pilot_ene/chips
+  patches_csv: data/eri_gc_pilot_ene/patches.csv
+  results_dir: results/eri_gc_pilot_ene
+  log_dir: work/eri_gc_pilot_ene_2pass    # stage logs here, not in work/eri_gc_pilot_ene (the single-pass run's logs)
+
+frame_sets:
+  - name: all
+    raw_dir: data/eri_gc_pilot_ene/raw
+    frames_csv: data/eri_gc_pilot_ene/frames.csv
+    fetch_log: data/eri_gc_pilot_ene/fetch.log
+
+frame_select:
+  pad_deg: 0.6
+  filters: [VIS, NIR_J, NIR_H]
+
+mosaics:
+  dir: data/eri_gc_pilot_ene/mosaic
+  csv: data/eri_gc_pilot_ene/mosaics_query.csv
+  tiling: wide
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/eri_gc_pilot_ene/mer/EUC_MER_FINAL-CAT_*.fits
+
+depths:
+  all: {observations: null, work_dir: work/eri_gc_pilot_ene_2pass, out: results/eri_gc_pilot_ene/eri_gc_pilot_ene_2pass_dolphot.parquet}
+
+two_pass:
+  enabled: true
+  pass1_from: work/eri_gc_pilot_ene/patches   # the single-pass run of eri_gc_pilot_ene.yaml
+  nmin: 150
+  snr_band: 10.0
+  sharp_min: -0.04
+  sharp_max: 0.3
+  crowd: 0.5
+  min_stars: 10
+  last_resort_snr: 15
+  fallback_to_single_pass: true
+  keep_pass1: false                        # removes only the symlinks to the single-pass run, never its files
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}
+  maxnimg: 256
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.0, H: 1.2}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true                            # pass-2 PSFs (ASTs: use dolphot_p2.param)
+
+cores:                                    # FNAL des90/des91 (112 cores, 754 GB): ~6 GB RSS per dolphot job
+  prep_nproc: 5
+  sky_threads: 4
+  jobs: 11                                # lower if another run shares the machine
+  threads: 10
+queue:
+  wait_for_stage_a: false
+
+merge:
+  nproc: 16
+  noise_match_sigma: null
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}

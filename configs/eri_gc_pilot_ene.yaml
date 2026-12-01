@@ -24,7 +24,8 @@
 #   edv-run-field --config configs/eri_gc_pilot_ene.yaml --dry-run --list-patches
 #   nohup edv run-field --config configs/eri_gc_pilot_ene.yaml --yes >> eri_gc_pilot_ene.out 2>&1 < /dev/null &
 #   edv status --config configs/eri_gc_pilot_ene.yaml
-# Two pass later, if the pilot chooses it: copy eri_gc_pilot_2pass.yaml with these paths and pass1_from work/eri_gc_pilot_ene/patches.
+# Two pass: run eri_gc_pilot_ene_2pass.yaml after this (pass 1 = this run; keep the chips, i.e. no streaming). The Ret II
+#   validation (eridanus_gc/pilot_analysis) shows the two-pass catalogue is the one that passes the go/no-go at I >= 24.5.
 # Written 2026-12-01 (Claude Code), from eri_gc_pilot.yaml (mode, cores, science) and eri_gc_strip.yaml (strip region).
 name: eri_gc_pilot_ene
 root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
