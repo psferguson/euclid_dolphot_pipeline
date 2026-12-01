@@ -26,6 +26,22 @@ edv-select-mer = "euclid_dolphot.__main__:main_select_mer"
 edv-restage = "euclid_dolphot.__main__:main_restage"
 edv-new-field = "euclid_dolphot.__main__:main_new_field"
 edv-run-field = "euclid_dolphot.__main__:main_run_field"
+edv-status = "euclid_dolphot.__main__:main_status"
+edv-science = "euclid_dolphot.__main__:main_science"
+edv-ast-setup = "euclid_dolphot.__main__:main_ast_setup"
+edv-compare-psfstars = "euclid_dolphot.__main__:main_compare_psfstars"
 
 [tool.setuptools]
 packages = ["euclid_dolphot"]
+
+[tool.setuptools.package-data]
+euclid_dolphot = ["data/*.json"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-m 'not integration' -p no:cacheprovider"
+markers = [
+    "integration: needs network, a DOLPHOT binary, real Euclid frames or the project data tree (deselected by default; run with -m integration)",
+]
+filterwarnings = ["ignore::DeprecationWarning"]
