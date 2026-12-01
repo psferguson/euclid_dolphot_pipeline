@@ -52,10 +52,10 @@ frame_pad: {VISJ: 1.0, H: 1.2}
 ref: {scale: 1960, bkg: 0, rn: 3.2}
 keep_psf: true                            # keep <name>.phot.<i>.psf.fits (needed for artificial-star tests)
 
-cores:                                    # for the 112-core machine, alongside eri5_2deg at 2 x 16 = 32:
-  prep_nproc: 4                           # stage A 4 x 4 = 16
+cores:                                    # des90 (112 cores, 754 GB), dedicated to this run (2026-11-27):
+  prep_nproc: 5                           # stage A 5 x 4 = 20 (only while frames are still being fetched)
   sky_threads: 4
-  jobs: 6                                 # stage B 6 x 10 = 60  -> ~76 + eri5's 32 = ~108 of 112
+  jobs: 9                                 # stage B 9 x 10 = 90  -> 110 of 112; ~6 GB RSS per dolphot job
   threads: 10
 queue:
   wait_for_stage_a: false

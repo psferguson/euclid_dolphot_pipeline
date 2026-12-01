@@ -56,9 +56,9 @@ ref: {scale: 1960, bkg: 0, rn: 3.2}
 keep_psf: true
 
 cores:
-  prep_nproc: 8
+  prep_nproc: 4
   sky_threads: 4
-  jobs: 2
+  jobs: 5
   threads: 16
 queue:
   wait_for_stage_a: false
