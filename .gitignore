@@ -1,5 +1,6 @@
 # data and work products
 data/
+!/euclid_dolphot/data/
 work/
 results/
 raw/

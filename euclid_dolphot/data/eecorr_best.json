@@ -1,0 +1,17 @@
+{
+ "_note": "Best-estimate DOLPHOT aperture(1.3\" VIS / 1.13\" NISP) -> total corrections, mag_total = mag_dolphot + delta. Bracketed by the median-sky (eri6: I +0.001, J -0.055, H -0.074) and masked-mean-sky (eri6: I +0.008, J -0.046, H -0.063; AM 1 frames: J -0.047, H -0.070) curves of growth, taking the value near the curve peak at 3.5-4.5\" where both agree. Uncertainty ~ +-0.008 (I), +-0.005 (J), +-0.006 (H). scripts/curve_of_growth.py, 2026-11-30. 2026-11-30 update: I now includes a VIS zero-point term of -0.020 +- 0.015 from Gaia DR3 XP synthetic I_E (gaiaxpy DR3_Euclid_VIS, Vega->AB +0.247; DOLPHOT - XP = +26.5 mmag at I_E 16.5-17.75, ~+15-22 at the faint end of that range; results/gaia_xp). The aperture part of I is 0.000.",
+ "I": {
+  "delta": -0.02,
+  "err": 0.015,
+  "aperture_part": 0.0,
+  "zp_part": -0.02
+ },
+ "J": {
+  "delta": -0.05,
+  "err": 0.005
+ },
+ "H": {
+  "delta": -0.068,
+  "err": 0.006
+ }
+}
