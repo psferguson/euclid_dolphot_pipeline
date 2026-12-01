@@ -146,9 +146,20 @@ sfd:
 
 
 def make_config_text(name, ra, dec, radius=None, box=None, root=None, observations=None, filters=None,
-                     depth_sets=None, dolphot=DOLPHOT_DIR, maxnimg=256):
+                     depth_sets=None, dolphot=DOLPHOT_DIR, maxnimg=256, strip=None):
     c = np.cos(np.radians(dec))
-    if box:
+    if strip:      # dict(pa_deg, phi1, phi2) about (ra, dec)
+        from .region import make_region
+        rg = dict(kind="strip", pa_deg=float(strip["pa_deg"]), phi1=list(strip["phi1"]), phi2=list(strip["phi2"]))
+        reg = make_region(rg, ra, dec)
+        rmax = reg.outer_radius_deg() + 0.12
+        region = (f"  kind: strip                             # great-circle strip, see euclid_dolphot/region.py\n"
+                  f"  pa_deg: {rg['pa_deg']:g}                          # position angle of +phi1 at the centre (E of N)\n"
+                  f"  phi1: [{rg['phi1'][0]:g}, {rg['phi1'][1]:g}]\n  phi2: [{rg['phi2'][0]:g}, {rg['phi2'][1]:g}]\n"
+                  f"  step_arcmin: 0.5\n  require_vis_coverage: true\n  chip_pad_deg: 0.25")
+        fsel = "  pad_deg: 0.6                            # TAP cone = strip outer radius + pad"
+        txt = (f"strip PA {rg['pa_deg']:g}, phi1 {rg['phi1']}, phi2 {rg['phi2']} ({reg.area_deg2():.2f} deg2)")
+    elif box:
         w, h = box
         rmax = float(np.hypot(w / 2, h / 2)) + 0.12
         region = (f"  kind: box\n  ra: [{ra - w / 2 / c:.3f}, {ra + w / 2 / c:.3f}]\n  dec: [{dec - h / 2:.3f}, {dec + h / 2:.3f}]\n"
@@ -170,6 +181,8 @@ def make_config_text(name, ra, dec, radius=None, box=None, root=None, observatio
                            for i, s in enumerate(depth_sets))
     else:
         depths = f"  all: {{observations: null, work_dir: work/{name}, out: results/{name}/{name}_dolphot.parquet}}"
+    if strip:
+        txt += "; two-pass with lean pass 1 and streaming suggested for large strips (see configs/strip_template.yaml)"
     return TEMPLATE.format(name=name, ra=ra, dec=dec, rmax=rmax, region=region, regiontxt=txt, root=os.path.abspath(root or os.getcwd()),
                            frame_select=fsel, depths=depths, dolphot=dolphot, maxnimg=maxnimg, sfd=SFD_MAP, sfdpy=SFD_PY)
 
@@ -182,6 +195,8 @@ def main(argv=None):
     ap.add_argument("--dec", type=float, required=True)
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--radius", type=float, help="disk radius [deg]")
+    g.add_argument("--strip", type=float, nargs=5, metavar=("PA_DEG", "PHI1_MIN", "PHI1_MAX", "PHI2_MIN", "PHI2_MAX"),
+                   help="great-circle strip about --ra/--dec: PA of +phi1 (E of N) and phi1, phi2 ranges [deg]")
     g.add_argument("--box", type=float, nargs=2, metavar=("WIDTH_DEG", "HEIGHT_DEG"), help="box size on the sky [deg]")
     ap.add_argument("--root", help="data/work root directory written to the config (default: current directory)")
     ap.add_argument("--out", default="configs", help="directory for the written yaml (default: configs)")
@@ -195,6 +210,8 @@ def main(argv=None):
     a = ap.parse_args(argv)
     sets = None
     if a.depths_from_cover:
+        if a.strip:
+            raise SystemExit("--depths-from-cover is not implemented for --strip")
         if a.box:
             rad = float(np.hypot(*a.box) / 2) + 0.6
         else:
@@ -209,7 +226,9 @@ def main(argv=None):
         for i, (s, st) in enumerate(zip(sets, stats)):
             print(f"d{i + 1}: {s}  covered {st['covered']:.3f}, {st['nobs']} obs, obs per point 10/50/90% = "
                   f"{'/'.join(f'{v:g}' for v in st['obs_per_point_10_50_90'])}")
-    txt = make_config_text(a.name, a.ra, a.dec, a.radius, a.box, a.root, a.observations, a.filters, sets, a.dolphot_dir, a.maxnimg)
+    strip = dict(pa_deg=a.strip[0], phi1=a.strip[1:3], phi2=a.strip[3:5]) if a.strip else None
+    txt = make_config_text(a.name, a.ra, a.dec, a.radius, a.box, a.root, a.observations, a.filters, sets, a.dolphot_dir,
+                           a.maxnimg, strip)
     if a.filters:
         txt = txt.replace("filters: [VIS, NIR_J, NIR_H]", f"filters: [{', '.join(a.filters)}]")
     os.makedirs(a.out, exist_ok=True)
