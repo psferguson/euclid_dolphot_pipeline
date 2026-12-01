@@ -113,6 +113,7 @@ class Config:
     science: dict = field(default_factory=lambda: {"enabled": True})     # science.py: columns added by the merge
     ast: dict = field(default_factory=lambda: {"enabled": False})        # ast.py: artificial-star setup
     cleanup: dict = field(default_factory=dict)                          # per-patch clean-up after DONE (run_patch)
+    forced_overrides: dict = field(default_factory=dict)  # {role | "all": {DOLPHOT param: value}} for forced passes
     log_dir: Optional[str] = None         # stage logs; default = parent of chips_dir
 
     # -- derived -------------------------------------------------------------------------------------------------
@@ -165,6 +166,12 @@ class Config:
         if band == "VISJ":
             return list(self.retry.get("VISJ_two_pass" if self.two_pass.get("enabled") else "VISJ") or [])
         return list(self.retry.get(band, self.retry.get("forced")) or [])
+
+    def forced_params(self, role: str) -> dict:
+        """DOLPHOT parameter overrides of a forced role: ``forced_overrides['all']`` then ``forced_overrides[role]``."""
+        if role == "VISJ":
+            return {}
+        return {**(self.forced_overrides.get("all") or {}), **(self.forced_overrides.get(role) or {})}
 
     def margin(self, patch: str) -> float:
         return float(self.margin_overrides.get(patch, self.margin_arcmin))
@@ -299,6 +306,14 @@ def load_config(path: str) -> Config:
     cfg.margin_overrides = {str(k): float(v) for k, v in cfg.margin_overrides.items()}
     for r in cfg.forced_roles:
         cfg.frame_pad.setdefault(r, 1.2)
+    fo = c.get("forced_overrides") or {}
+    if not isinstance(fo, dict) or not all(isinstance(v, dict) for v in fo.values()):
+        raise ValueError("forced_overrides must be a dict {role | all: {DOLPHOT parameter: value}}")
+    bad = set(fo) - set(cfg.forced_roles) - {"all"}
+    if bad:
+        raise ValueError(f"forced_overrides has keys {sorted(bad)} that are not forced roles {cfg.forced_roles} (or 'all'); "
+                         f"the joint VISJ run cannot be overridden here")
+    cfg.forced_overrides = {str(k): dict(v) for k, v in fo.items()}
     if "VISJ" not in cfg.bands or not cfg.bands["VISJ"]:
         raise ValueError("bands must contain the joint role VISJ with at least one filter")
     sel_f = set(cfg.frame_select.get("filters") or ("VIS", "NIR_J", "NIR_H"))

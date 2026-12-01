@@ -92,6 +92,16 @@ def box_overlap(ra, dec, cen, hw):
     return bool(poly.contains_points(np.c_[bx, by]).any())
 
 
+def param_lines(cfg, band, chips, extra=()):
+    """Lines of a patch's main dolphot.param: images, tools.PARAM_LINES, ``extra`` (e.g. the warm-start xytfile), then
+    for a forced role the config's ``forced_overrides`` (Config.forced_params). VISJ always gets PARAM_LINES unchanged."""
+    lines = ([f"Nimg = {len(chips)}", "img0_file = ref_vis"] + [f"img{i}_file = {c}" for i, c in enumerate(chips, 1)]
+             + tools.PARAM_LINES + list(extra))
+    if band != "VISJ":
+        lines = tools.override_params(lines, cfg.forced_params(band))
+    return lines
+
+
 def role_dir(band):
     """Sub-directory of a role: patches (VISJ), patches_H (H, historical name), patches_<role> otherwise."""
     return "patches" if band == "VISJ" else f"patches_{band}"
@@ -269,9 +279,7 @@ class PatchRunner:
                 for e, c, x, y, t in j.itertuples(index=False):
                     fo.write(f"{e} {c} {x:.3f} {y:.3f} {t} 99.0\n")
             extra, nin = [f"xytfile = {name}.xyt"], len(j)
-        lines = ([f"Nimg = {len(chips)}", "img0_file = ref_vis"]
-                 + [f"img{i}_file = {c}" for i, c in enumerate(chips, 1)] + tools.PARAM_LINES + extra)
-        open(f"{d}/dolphot.param", "w").write("\n".join(lines) + "\n")
+        open(f"{d}/dolphot.param", "w").write("\n".join(param_lines(cfg, band, chips, extra)) + "\n")
         mg = cfg.margin(name) if margin is None else float(margin)
         json.dump(dict(name=name, depth=self.depth.name, band=band, obs=self.depth.observations,
                        ra=float(r.ra), dec=float(r.dec), tile=int(r.tile), ix=int(r.ix), iy=int(r.iy),
@@ -368,6 +376,8 @@ class PatchRunner:
                     margin_arcmin=cfg.margin(name) if margin is None else float(margin), nimg=n,
                     excluded=sorted(exclude), threads=threads, host=socket.gethostname(), code=code_version(),
                     dolphot_dir=cfg.dolphot_dir, keep_psf=cfg.keep_psf, two_pass=bool(two))
+        if band != "VISJ" and cfg.forced_params(band):
+            prov["forced_overrides"] = cfg.forced_params(band)
         param, reuse_p1 = "dolphot.param", False
         if band == "VISJ":
             prov["pass"] = 2 if two else 1

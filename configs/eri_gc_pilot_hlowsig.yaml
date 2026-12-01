@@ -1,0 +1,97 @@
+# Eridanus GC pilot: FORCED-H RE-RUN WITH A LOW REPORTING THRESHOLD (SigFinal 0.01 instead of 5.0). VIS+J is NOT rerun:
+# this config shares eri_gc_pilot's work dir, reads its VISJ patches (all 46 DONE) and adds one forced pass, role Hlow
+# (NIR_H) in work/eri_gc_pilot/patches_Hlow/, leaving the standard patches_H/ untouched. Merged catalogue:
+# results/eri_gc_pilot/eri_gc_pilot_hlowsig_dolphot.parquet, row-aligned with eri_gc_pilot_dolphot.parquet (same VISJ
+# rows; mag_H/snr_H/... come from the Hlow pass, every other column is identical).
+#
+# Why (eridanus_gc/pilot_analysis, 2026-12-01): in a warm start DOLPHOT never removes a star during the fit (clean() returns
+# at once) but blanks the OUTPUT of every star with flux <= 0 or flux < SigFinal x error (dolphot.c, output routine:
+# SBAD -> mag 99.999, err 9.999, sky 0). With SigFinal = 5 every forced-H value below S/N 5 is lost: 31% of stars_v at
+# I = 25-25.5 have no H, and they are the blue main-sequence stars (median I-J 0.09 vs 0.69 for those with H), so
+# "require H" removes the faint Eridanus members. SigFinal does not enter the PSF model here (PSF stars need S/N >= 10-50
+# before SigFinal is applied), so lowering it changes which rows are reported, not the photometry of the others.
+# Stars with flux <= 0 are still blanked (only WARMSTART 2, with reference magnitudes, avoids that). 0.01 rather than 0:
+# the diagnostic plots take log10(SigFinal).
+#
+# FNAL (des91, where the pilot chips are kept), after eri_gc_pilot has finished (it has):
+#   nohup edv run-field --config configs/eri_gc_pilot_hlowsig.yaml --steps queue,merge --yes >> eri_gc_pilot_hlowsig.out 2>&1 < /dev/null &
+# Cost: 46 forced passes x ~1 core-h (~0.5 h wall at 11 x 10 threads). Do not run while eri_gc_pilot itself is queued
+# (shared work dir; this config only writes patches_Hlow/ and its own log dir).
+# Compare: pilot_analysis on both catalogues (same rows: H completeness vs I, snr_H, I-H member selection).
+# Written 2026-12-01 (Claude Code).
+name: eri_gc_pilot_hlowsig
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
+centre: {ra: 66.185608, dec: -21.186781}  # Eridanus (Baumgardt); m-M 19.64, r_t 0.106 deg
+rmax_deg: 0.52            # disk radius + patch half-diagonal margin (0.4 + 0.12)
+
+region:
+  kind: disk
+  radius_deg: 0.4
+  n_sample: 200000
+  seed: 1
+  require_vis_coverage: true
+
+paths:
+  chips_dir: work/eri_gc_pilot/chips
+  patches_csv: data/eri_gc_pilot/patches.csv
+  results_dir: results/eri_gc_pilot
+  log_dir: work/eri_gc_pilot_hlowsig/logs   # own logs (failed_tasks.csv, queue logs); work dir shared with eri_gc_pilot
+
+frame_sets:
+  - name: all
+    raw_dir: data/eri_gc_pilot/raw
+    frames_csv: data/eri_gc_pilot/frames.csv
+    fetch_log: data/eri_gc_pilot/fetch.log
+
+frame_select:
+  pad_deg: 0.6                            # TAP cone = radius + pad (frames are ~0.7 deg wide)
+  filters: [VIS, NIR_J, NIR_H]            # no Y (handoff section 6). The band test found Y ~10% worse than J/H for this target
+  # OPTIONAL Y (not enabled): add NIR_Y here and set `bands: {VISJ: [VIS, NIR_J], H: [NIR_H, NIR_Y]}` below: Y then runs as
+  # its own forced pass at the VIS+J positions (patches_Y/), giving mag_Y/snr_Y/... and mag0_Y (SFD R_Y = 0.98);
+  # magtot_Y is NaN (no Y aperture->total correction measured yet). Costs 18 more frames to fetch per Y observation set
+  # and ~1 core-h per patch.
+
+mosaics:
+  dir: data/eri_gc_pilot/mosaic
+  csv: data/eri_gc_pilot/mosaics_query.csv
+  tiling: wide
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/eri_gc_pilot/mer/EUC_MER_FINAL-CAT_*.fits   # filled by `edv fetch --mer`
+
+depths:
+  all: {observations: null, work_dir: work/eri_gc_pilot, out: results/eri_gc_pilot/eri_gc_pilot_hlowsig_dolphot.parquet}
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}
+  maxnimg: 256
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.0, Hlow: 1.2}
+
+# Only the joint run (already DONE in the shared work dir) and the low-threshold forced H pass.
+bands: {VISJ: [VIS, NIR_J], Hlow: [NIR_H]}
+forced_overrides:
+  Hlow: {SigFinal: 0.01}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true                            # keep <name>.phot.<i>.psf.fits (needed for artificial-star tests)
+
+cores:                                    # FNAL des90/des91 (112 cores, 754 GB): ~6 GB RSS per dolphot job
+  prep_nproc: 5                           # stage A 5 x 4 = 20
+  sky_threads: 4
+  jobs: 11                                # stage B 11 x 10 = 110 (lower jobs if another run shares the machine)
+  threads: 10
+queue:
+  wait_for_stage_a: false
+
+# Small field: no streaming needed (keep chips for the two-pass run and for ASTs).
+# scheduler: {kind: local}
+
+merge:
+  nproc: 16
+  noise_match_sigma: null
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}

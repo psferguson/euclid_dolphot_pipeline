@@ -56,6 +56,21 @@ def test_pass1_overrides(make_config):
         make_config(bands={"A": ["VIS"]})
 
 
+def test_forced_overrides(make_config):
+    cfg = make_config(bands={"VISJ": ["VIS", "NIR_J"], "H": ["NIR_H"], "Y": ["NIR_Y"]},
+                      frame_select={"filters": ["VIS", "NIR_J", "NIR_H", "NIR_Y"]},
+                      forced_overrides={"all": {"SigFinal": 0.01, "Force1": 1}, "Y": {"SigFinal": 2}})
+    assert cfg.forced_params("H") == {"SigFinal": 0.01, "Force1": 1}
+    assert cfg.forced_params("Y") == {"SigFinal": 2, "Force1": 1}          # role entry wins over 'all'
+    assert cfg.forced_params("VISJ") == {} and make_config().forced_params("H") == {}
+    with pytest.raises(ValueError, match="not forced roles"):
+        make_config(forced_overrides={"VISJ": {"SigFinal": 1}})
+    with pytest.raises(ValueError, match="not forced roles"):
+        make_config(forced_overrides={"Q": {"SigFinal": 1}})
+    with pytest.raises(ValueError, match="must be a dict"):
+        make_config(forced_overrides={"H": 3})
+
+
 CONFIGS = sorted(glob.glob(os.path.join(ROOT, "configs", "*.yaml")))
 
 
@@ -77,4 +92,4 @@ def test_shipped_configs_load(path, tmp_path, monkeypatch):
 
 def test_pilot_configs_present():
     names = {os.path.basename(p) for p in CONFIGS}
-    assert {"eri_gc_pilot.yaml", "eri_gc_pilot_2pass.yaml", "eri_gc_strip.yaml"} <= names
+    assert {"eri_gc_pilot.yaml", "eri_gc_pilot_2pass.yaml", "eri_gc_strip.yaml", "eri_gc_pilot_hlowsig.yaml"} <= names

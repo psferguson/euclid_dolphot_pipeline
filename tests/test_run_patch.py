@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 
 from euclid_dolphot import tools
-from euclid_dolphot.run_patch import PatchRunner, matched_per_image, role_dir
+from euclid_dolphot.run_patch import PatchRunner, matched_per_image, param_lines, role_dir
 from tests.conftest import read_calls
 
 CHIPS = ["EUC_VIS_a.chip1", "EUC_VIS_a.chip2", "EUC_NIR_J-1.chip1", "EUC_NIR_H-1.chip1", "EUC_NIR_H-2.chip1"]
@@ -23,7 +23,7 @@ def make_runner(cfg):
     def setup(name, band, margin=None, exclude=()):
         d = R.pdir(name, band)
         os.makedirs(d, exist_ok=True)
-        chips = [c for c in CHIPS if c not in exclude and (("_H-" in c) == (band == "H"))]
+        chips = [c for c in CHIPS if c not in exclude and (("_H-" in c) == (band != "VISJ"))]
         extra, nin = [], None
         if band != "VISJ":
             j = pd.read_csv(f"{R.pdir(name, 'VISJ')}/{name}.phot", sep=r"\s+", header=None, usecols=[0, 1, 2, 3, 10])
@@ -31,9 +31,7 @@ def make_runner(cfg):
                 for e, c, x, y, t in j.itertuples(index=False):
                     fo.write(f"{e} {c} {x:.3f} {y:.3f} {t} 99.0\n")
             extra, nin = [f"xytfile = {name}.xyt"], len(j)
-        lines = ([f"Nimg = {len(chips)}", "img0_file = ref_vis"] + [f"img{i}_file = {c}" for i, c in enumerate(chips, 1)]
-                 + tools.PARAM_LINES + extra)
-        open(f"{d}/dolphot.param", "w").write("\n".join(lines) + "\n")
+        open(f"{d}/dolphot.param", "w").write("\n".join(param_lines(R.cfg, band, chips, extra)) + "\n")
         R.setup_calls.append(dict(band=band, margin=margin, exclude=sorted(exclude)))
         return d, len(chips), nin
     R.setup = setup
@@ -201,3 +199,31 @@ def test_override_params_and_write_param(tmp_path):
     src.write_text("\n".join(lines) + "\n")
     tools.write_param(str(src), str(tmp_path / "b.param"), {"ApCor": 0}, drop_keys=("psfstars",))
     assert (tmp_path / "b.param").read_text().splitlines() == ["Nimg = 2", "SigFind = 4.5", "ApCor = 0"]
+
+
+def test_param_lines_forced_overrides(make_config):
+    cfg = make_config(forced_overrides={"H": {"SigFinal": 0.01}})
+    vis = param_lines(cfg, "VISJ", ["a"])
+    assert vis[3:] == tools.PARAM_LINES                                    # the joint run is never overridden
+    h = param_lines(cfg, "H", ["b"], ["xytfile = p1.xyt"])
+    assert "SigFinal = 0.01" in h and "SigFinal = 5.0" not in h and h[-1] == "xytfile = p1.xyt"
+    assert len(h) == len(vis) + 1                                          # replaced in place, nothing appended
+    assert param_lines(make_config(), "H", ["b"]) == ["Nimg = 1", "img0_file = ref_vis", "img1_file = b"] + tools.PARAM_LINES
+
+
+def test_forced_overrides_reach_dolphot_and_provenance(runner):
+    """A second H role (patches_Hlow/) with a low SigFinal next to the standard H pass: VISJ and H untouched."""
+    R = runner(bands={"VISJ": ["VIS", "NIR_J"], "H": ["NIR_H"], "Hlow": ["NIR_H"]},
+               forced_overrides={"Hlow": {"SigFinal": 0.01}})
+    R.cfg.two_pass = {"enabled": False}
+    for b in ("VISJ", "H", "Hlow"):
+        R.run("p1", b)
+    assert R.pdir("p1", "Hlow").endswith("patches_Hlow/p1")
+    assert kv(f"{R.pdir('p1', 'Hlow')}/dolphot.param")["SigFinal"] == "0.01"
+    assert kv(f"{R.pdir('p1', 'H')}/dolphot.param")["SigFinal"] == "5.0"
+    assert kv(f"{R.pdir('p1', 'VISJ')}/dolphot.param")["SigFinal"] == "5.0"
+    prov = json.load(open(f"{R.pdir('p1', 'Hlow')}/provenance.json"))
+    assert prov["forced_overrides"] == {"SigFinal": 0.01}
+    assert "forced_overrides" not in json.load(open(f"{R.pdir('p1', 'H')}/provenance.json"))
+    n_vis = sum(1 for _ in open(f"{R.pdir('p1', 'VISJ')}/p1.phot"))
+    assert prov["nstar"] == n_vis                                          # warm start stays row-aligned
