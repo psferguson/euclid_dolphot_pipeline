@@ -1,0 +1,86 @@
+# OPTIONAL BENCHMARK of the lean pass 1 (HANDOFF_pipeline_improvements.md section 1); not needed for the go / no-go.
+# Same patches as eri_gc_pilot_2pass, but pass 1 is RUN here (not linked) with two_pass.pass1_overrides: lean
+# (SecondPass 0, PSFPhotIt 1, ApCor 0, SigFind 10, SigFinal 10). Run it on a few patches only, e.g.
+#   edv run-patch --config configs/eri_gc_pilot_2pass_lean.yaml <patch> --threads 12      (one patch, VISJ)
+# then compare:
+#   edv compare-psfstars work/eri_gc_pilot_2pass/patches work/eri_gc_pilot_2pass_lean/patches   (want overlap > 0.9)
+#   grep wall= work/eri_gc_pilot_2pass_lean/patches/*/DONE ; P1DONE has the pass-1 wall/cpu  (want pass 1 << pass 2)
+# and the pass-2 photometry of the two runs (should agree to the noise). If both hold, set pass1_overrides: lean in the
+# strip config (configs/eri_gc_strip.yaml).
+name: eri_gc_pilot_2pass_lean
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
+centre: {ra: 66.185608, dec: -21.186781}
+rmax_deg: 0.52
+
+region:
+  kind: disk
+  radius_deg: 0.4
+  n_sample: 200000
+  seed: 1
+  require_vis_coverage: true
+
+paths:
+  chips_dir: work/eri_gc_pilot/chips
+  patches_csv: data/eri_gc_pilot/patches.csv
+  results_dir: results/eri_gc_pilot
+  log_dir: work/eri_gc_pilot_2pass_lean        # stage logs here, not in work/eri_gc_pilot (the single-pass run's logs)
+
+frame_sets:
+  - name: all
+    raw_dir: data/eri_gc_pilot/raw
+    frames_csv: data/eri_gc_pilot/frames.csv
+    fetch_log: data/eri_gc_pilot/fetch.log
+
+frame_select:
+  pad_deg: 0.6
+  filters: [VIS, NIR_J, NIR_H]
+
+mosaics:
+  dir: data/eri_gc_pilot/mosaic
+  csv: data/eri_gc_pilot/mosaics_query.csv
+  tiling: wide
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/eri_gc_pilot/mer/EUC_MER_FINAL-CAT_*.fits
+
+depths:
+  all: {observations: null, work_dir: work/eri_gc_pilot_2pass_lean, out: results/eri_gc_pilot/eri_gc_pilot_2pass_lean_dolphot.parquet}
+
+two_pass:
+  enabled: true
+  pass1_overrides: lean                    # run pass 1 here with the cheap settings (tools.LEAN_PASS1)
+  nmin: 150                                # relax the overall S/N cut (65 -> 50 -> 35 -> 25) until >= nmin stars
+  snr_band: 10.0
+  sharp_min: -0.04
+  sharp_max: 0.3
+  crowd: 0.5
+  min_stars: 10
+  last_resort_snr: 15                      # one more S/N step only when < min_stars survive S/N >= 25
+  fallback_to_single_pass: true            # too few PSF stars -> the patch's single-pass photometry (pass = 1)
+  keep_pass1: true                         # keep the lean pass-1 .phot for the comparison
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}
+  maxnimg: 256
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.0, H: 1.2}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true                            # pass-2 PSFs (ASTs: use dolphot_p2.param)
+
+cores:                                    # FNAL des90/des91 (112 cores, 754 GB): ~6 GB RSS per dolphot job
+  prep_nproc: 5                           # stage A 5 x 4 = 20
+  sky_threads: 4
+  jobs: 11                                # stage B 11 x 10 = 110 (lower jobs if another run shares the machine)
+  threads: 10
+queue:
+  wait_for_stage_a: false
+
+merge:
+  nproc: 16
+  noise_match_sigma: null
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}

@@ -1,0 +1,94 @@
+# Eridanus GC tidal-tail PILOT, TWO-PASS DOLPHOT. Companion of eri_gc_pilot.yaml (the single-pass run): same frames,
+# chip pool, patches and parameters. Pass 1 is NOT rerun here: two_pass.pass1_from points at eri_gc_pilot's finished
+# patches, so the single-pass science run doubles as pass 1 (no wasted pass-1 cost in the pilot). Then pass 2 runs with
+# the pass-1 PSF/alignment stars, the forced H pass on the pass-2 list, and the merge into a SEPARATE catalogue:
+#   single pass: results/eri_gc_pilot/eri_gc_pilot_dolphot.parquet        (eri_gc_pilot.yaml)
+#   two pass   : results/eri_gc_pilot/eri_gc_pilot_2pass_dolphot.parquet  (this file)
+# Purpose: decide single vs two pass for the strip (handoff section 5; dolphot_assessment v2: same colour precision, but
+# single pass shifts the sharpness locus and needs per-patch sharp_zp recentring; two pass reclassified ~20% of Ret II
+# stars as galaxies). Compare star_complete counts, tail S/N and the cluster sequence width between the two catalogues.
+# Order: see eri_gc_pilot.yaml (FNAL run order). Tasks start only when their single-pass patch is DONE:
+#   edv run-field --config configs/eri_gc_pilot_2pass.yaml --steps queue,merge --yes >> eri_gc_pilot_2pass.out 2>&1
+# Cost: pass 2 ~ same as eri_gc_pilot's VIS+J pass; the extra H pass is ~10% of that.
+# Sparse edge patches (< min_stars PSF stars after the S/N steps and the last-resort S/N 15 step) and pass-2 crashes no
+# longer fail the patch: it is published with its single-pass photometry (the linked pass-1 .phot; pass = 1 in the
+# catalogue and _patch_stats.csv, fallback recorded in provenance.json), as Eri VI t102039200_20 was by hand.
+# Science columns (star_complete with the two-pass fit, pass-1 rows recentred on sharp_zp; stars_v; magtot_* with the
+# eecorr corrections) are written by the merge (science: block, defaults).
+name: eri_gc_pilot_2pass
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
+centre: {ra: 66.185608, dec: -21.186781}
+rmax_deg: 0.52
+
+region:
+  kind: disk
+  radius_deg: 0.4
+  n_sample: 200000
+  seed: 1
+  require_vis_coverage: true
+
+paths:
+  chips_dir: work/eri_gc_pilot/chips
+  patches_csv: data/eri_gc_pilot/patches.csv
+  results_dir: results/eri_gc_pilot
+  log_dir: work/eri_gc_pilot_2pass        # stage logs here, not in work/eri_gc_pilot (the single-pass run's logs)
+
+frame_sets:
+  - name: all
+    raw_dir: data/eri_gc_pilot/raw
+    frames_csv: data/eri_gc_pilot/frames.csv
+    fetch_log: data/eri_gc_pilot/fetch.log
+
+frame_select:
+  pad_deg: 0.6
+  filters: [VIS, NIR_J, NIR_H]
+
+mosaics:
+  dir: data/eri_gc_pilot/mosaic
+  csv: data/eri_gc_pilot/mosaics_query.csv
+  tiling: wide
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/eri_gc_pilot/mer/EUC_MER_FINAL-CAT_*.fits
+
+depths:
+  all: {observations: null, work_dir: work/eri_gc_pilot_2pass, out: results/eri_gc_pilot/eri_gc_pilot_2pass_dolphot.parquet}
+
+two_pass:
+  enabled: true
+  pass1_from: work/eri_gc_pilot/patches   # the single-pass run of eri_gc_pilot.yaml
+  nmin: 150                                # relax the overall S/N cut (65 -> 50 -> 35 -> 25) until >= nmin stars
+  snr_band: 10.0
+  sharp_min: -0.04
+  sharp_max: 0.3
+  crowd: 0.5
+  min_stars: 10
+  last_resort_snr: 15                      # one more S/N step only when < min_stars survive S/N >= 25
+  fallback_to_single_pass: true            # too few PSF stars -> the patch's single-pass photometry (pass = 1)
+  keep_pass1: false                        # removes only the symlinks to the single-pass run, never its files
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}
+  maxnimg: 256
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.0, H: 1.2}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true                            # pass-2 PSFs (ASTs: use dolphot_p2.param)
+
+cores:                                    # FNAL des90/des91 (112 cores, 754 GB): ~6 GB RSS per dolphot job
+  prep_nproc: 5                           # stage A 5 x 4 = 20
+  sky_threads: 4
+  jobs: 11                                # stage B 11 x 10 = 110 (lower jobs if another run shares the machine)
+  threads: 10
+queue:
+  wait_for_stage_a: false
+
+merge:
+  nproc: 16
+  noise_match_sigma: null
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}
