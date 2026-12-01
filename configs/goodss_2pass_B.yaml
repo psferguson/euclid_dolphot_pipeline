@@ -1,0 +1,80 @@
+# GOODS-S depth B, TWO-PASS DOLPHOT (as eri6_1deg_2pass.yaml): pass 1 is NOT rerun; two_pass.pass1_from points at
+# the finished single-pass depth-B run (work/goodss_B/patches). Pass 2 uses bona fide pass-1 stars as psfstars/alignstars,
+# then the forced H pass on the pass-2 list, then the merge into a separate catalogue. Purpose: refit the sharp locus
+# (MU0, MU1, S0, S1) and the classifier cuts on truth stars for 2-pass photometry (2026-11-24; 40-core budget over A+B+C).
+#   nohup edv-run-field --config configs/goodss_2pass_B.yaml --steps queue,merge --yes > work/goodss_2pass_B.out 2>&1 &
+# observations. HST truth region: GOODS-S ACS / CANDELS.
+# Depths (each observation = 4 VIS 560 s + 2 VIS 89.5 s + 4 J + 4 H):
+#   A = 2955               ~ the Eri VI patch itself (6 VIS + 4 J)
+#   B = 2955 + 6125        ~ median Eri VI patch
+#   C = 2955 + 2956 + 6125 ~ 90th percentile
+name: goodss_2pass_B
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}     # relative paths below are resolved against this
+centre: {ra: 53.12, dec: -27.80}
+rmax_deg: 0.45            # stage A drops chips whose centre is farther than this from the centre
+
+# Patches are the 4x4 cores (7.5') of the MER tiles that own the HST truth region
+region:
+  kind: box
+  ra: [52.995, 53.255]
+  dec: [-27.965, -27.635]
+  grid: 300
+
+paths:
+  chips_dir: work/goodss/chips             # shared chip pool (all frames)
+  patches_csv: data/goodss/patches.csv
+  results_dir: results/goodss
+  log_dir: work/goodss_2pass_B
+
+frame_sets:
+  - name: all
+    raw_dir: data/goodss/raw
+    frames_csv: data/goodss/frames_goodss.csv     # has stc_s (footprints) in the same file
+    fetch_log: data/goodss/fetch.log
+
+mosaics:
+  dir: data/goodss/mosaic
+  csv: data/goodss/mosaics_query.csv     # built from the mosaic headers if the file does not exist
+  # DEEP-field wide-tiling stacks here; do not mix with the 15' deep-field tiling (tiles 1013xxxxx)
+
+mer:
+  fits_glob: data/goodss/mer/EUC_MER_FINAL-CAT_*.fits    # the two tile FINAL catalogues (hdu 1)
+
+depths:
+  B: {observations: [2955, 6125], work_dir: work/goodss_2pass_B, out: results/goodss/goodss_B_2pass_dolphot.parquet}
+
+two_pass:
+  enabled: true
+  pass1_from: work/goodss_B/patches
+  nmin: 150
+  snr_band: 10.0
+  sharp_min: -0.04
+  sharp_max: 0.3
+  crowd: 0.5
+  min_stars: 10
+
+keep_psf: true
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}   # identical to dolphot3.1 except MAXNIMG=256
+  maxnimg: 256                                                        # depth B/C patches exceed 127 images
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.2, H: 1.2}          # footprint test uses (core+margin) * pad when choosing frames
+ref: {scale: 1960, bkg: 0, rn: 3.2}     # euclidprocmosaic 1960 0 3.2
+
+cores:                                   # 40-core budget shared by goodss_2pass_A/B/C (A 2x6, B/C 2x7)
+  prep_nproc: 2
+  sky_threads: 2
+  jobs: 2
+  threads: 7
+queue:
+  wait_for_stage_a: false                # chips already prepped
+
+merge:
+  nproc: 16
+  noise_match_sigma: 0.00266             # degrade the deep MER mosaic to the Eri VI robust pixel sigma (30-patch median)
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}    # an env with healpy

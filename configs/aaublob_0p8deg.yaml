@@ -1,0 +1,80 @@
+# aaublob_0p8deg: written by edv-new-field. See configs/README.md for every key.
+# Centre 46.11400 -38.51300 (ATLAS-Aliqa Uma blob, ugali_streams/aliqa_uma_comparison/blob_46p11); disk of radius 0.8 deg.
+# Core budget ~100: prep 12 x 4 sky threads, queue 4 jobs x 24 threads.
+name: aaublob_0p8deg
+root: /astro/store/shire/pferguso/projects/euclid/dr1/dolphot
+centre: {ra: 46.11400, dec: -38.51300}
+rmax_deg: 0.920            # stage A keeps chips whose centre is within this of the centre (region half-diagonal/radius + 0.12)
+
+region:
+  kind: disk
+  radius_deg: 0.8
+  n_sample: 400000
+  seed: 1
+  require_vis_coverage: true
+
+paths:
+  chips_dir: work/aaublob_0p8deg/chips
+  patches_csv: data/aaublob_0p8deg/patches.csv
+  results_dir: results/aaublob_0p8deg
+
+frame_sets:
+  - name: all
+    raw_dir: data/aaublob_0p8deg/raw
+    frames_csv: data/aaublob_0p8deg/frames.csv
+    fetch_log: data/aaublob_0p8deg/fetch.log
+
+frame_select:
+  pad_deg: 0.6                            # TAP cone = radius + pad (frames are ~0.7 deg wide)
+  filters: [VIS, NIR_J, NIR_H]            # no Y
+
+mosaics:
+  dir: data/aaublob_0p8deg/mosaic
+  csv: data/aaublob_0p8deg/mosaics_query.csv
+  tiling: wide                            # 102xxxxxx, 32' tiles (30' cores); deep-field tiling is not supported
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/aaublob_0p8deg/mer/EUC_MER_FINAL-CAT_*.fits      # filled by `edv fetch --mer`
+
+depths:
+  all: {observations: null, work_dir: work/aaublob_0p8deg, out: results/aaublob_0p8deg/aaublob_0p8deg_dolphot.parquet}
+
+dolphot:
+  dir: /astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256
+  maxnimg: 256
+
+# Band roles (user request 2026-11-25): VIS + H fitted jointly (role key "VISJ" = joint pass, work/.../patches/),
+# J forced at the VIS+H positions (role key "H" = warm-start pass, work/.../patches_H/). The catalogue still gets
+# mag_I, mag_H (joint) and mag_J (forced). frame_pad keys are roles too: joint 1.0, forced 1.2.
+bands: {VISJ: [VIS, NIR_H], H: [NIR_J]}
+
+margin_arcmin: 0.4
+# NaN crash (dolphot.c:1807 Uncaught m=nan) at 0.4' in t102032060_02, rerun at 0.6' (0.5' selects the same 103 chips; 0.6' gives 109):
+margin_overrides: {t102032060_02: 0.6}
+frame_pad: {VISJ: 1.0, H: 1.2}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true                            # keep <name>.phot.<i>.psf.fits (needed for artificial-star tests)
+
+cores:
+  prep_nproc: 12
+  sky_threads: 4
+  jobs: 4
+  threads: 24
+queue:
+  wait_for_stage_a: false
+
+# stream:                                 # chunked mode for large fields (edv-run-field --chunked)
+#   enabled: true
+#   chunk: tile
+#   max_raw_gb: 400
+#   lookahead: 1
+# scheduler: {kind: local}               # or condor, see configs/README.md
+
+merge:
+  nproc: 32
+  noise_match_sigma: null
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}
