@@ -148,7 +148,10 @@ class Streamer:
 
     def stage_in(self, k):
         cfg = self.cfg
-        todo = sorted(f for f in self.chunk_frames[k] if self.state(f) != "prepped")
+        # restart: skip frames whose every patch already has its DONE marker (gc deleted their raw/chips after the
+        # first run; re-fetching and re-prepping them would only feed a queue with nothing left to run)
+        todo = sorted(f for f in self.chunk_frames[k]
+                      if self.state(f) != "prepped" and self.n_done(f) < len(self.need[f]))
         cap = self.sc["max_raw_gb"]
         if cap and todo:
             need = self._steady_gb(todo)

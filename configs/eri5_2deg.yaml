@@ -60,10 +60,10 @@ ref: {scale: 1960, bkg: 0, rn: 3.2}
 keep_psf: true
 
 cores:
-  prep_nproc: 8
+  prep_nproc: 4
   sky_threads: 4
-  jobs: 2
-  threads: 16
+  jobs: 6
+  threads: 12
 queue:
   wait_for_stage_a: false
 
@@ -73,7 +73,7 @@ queue:
 stream:
   enabled: true
   chunk: tile
-  max_raw_gb: 400
+  max_raw_gb: 1500
   lookahead: 1
   delete_mosaics: false
 
