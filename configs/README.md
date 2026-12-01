@@ -82,6 +82,10 @@ nohup edv-run-field --config configs/eri6_1deg_fresh.yaml --yes > eri6.out 2>&1 
 | `region.radius_deg`, `n_sample`, `seed` | disk: deg; 200000; 1 | disk radius and the random sample (n points) used to find the owning patches | patches |
 | `region.require_vis_coverage` | bool, false | disk only: ignore sample points outside every VIS footprint (no patches without data) | patches |
 | `region.ra`, `region.dec`, `region.grid` | box: [min, max] deg; grid 300 | box limits and the grid x grid sample; `region_frac` in patches.csv = fraction of the box owned by a patch | select, patches |
+| `region.pa_deg`, `phi1`, `phi2`, `centre` | strip: deg | great-circle strip: +phi1 along PA (E of N) at `centre` (default: the config centre), ranges [min, max]; or `endpoints: [[ra,dec],[ra,dec]]` + `half_width_deg` (region.py) | select, patches, prep |
+| `region.vertices` | polygon: [[ra, dec], ...] | sky polygon (gnomonic about the centre) | select, patches, prep |
+| `region.step_arcmin` | strip/polygon: 0.5 | sampling grid for the patch layout (`region_frac` as for a box); `require_vis_coverage` as for a disk | patches |
+| `region.chip_pad_deg` | strip/polygon: 0.25 | stage A drops chips whose centre is farther than this outside the region (in addition to `rmax_deg`) | prep |
 | `paths.chips_dir` | path, required | shared chip pool (stage A output) | prep, queue, stream |
 | `paths.patches_csv` | path, required | patch table | patches, queue, merge |
 | `paths.results_dir` | path, required | merged catalogues (`<field>_<depth>_dolphot.parquet`) | merge |
@@ -102,7 +106,7 @@ nohup edv-run-field --config configs/eri6_1deg_fresh.yaml --yes > eri6.out 2>&1 
 | `depths.<d>.observations` | list or null | observation ids of the depth (null = all frames) | queue, merge, fetch/prep `--depth` |
 | `depths.<d>.work_dir` | path, required | `patches/<name>` (VIS+J) and `patches_H/<name>` (H) per patch; `STOP` file of the first depth stops the queue | queue, merge |
 | `depths.<d>.out` | path, `<results_dir>/<field>_<d>_dolphot.parquet` | merged catalogue | merge |
-| `bands` | dict, `{VISJ: [VIS, NIR_J], H: [NIR_H]}` | filters of each photometry pass | queue |
+| `bands` | dict, `{VISJ: [VIS, NIR_J], H: [NIR_H]}` | VISJ = joint run; every other role = forced warm-start pass (H in `patches_H/`, role R in `patches_R/`). A role with several filters becomes one forced pass per filter (`H: [NIR_H, NIR_Y]` -> H and Y); `H: []` = no forced pass. Every filter must be in `frame_select.filters` | queue, merge |
 | `dolphot.dir` | path | DOLPHOT install prefix (`<dir>/bin` first on PATH) | prep, queue |
 | `dolphot.maxnimg` | int, 128 | MAXNIMG of that build (a patch needs chips + 1 <= MAXNIMG) | queue |
 | `margin_arcmin` | float, 0.4 | margin around the 7.5' core in the run box | queue |
@@ -117,6 +121,16 @@ nohup edv-run-field --config configs/eri6_1deg_fresh.yaml --yes > eri6.out 2>&1 
 | `merge.noise_match_sigma` | float or null | add noise to the mosaic cutout up to this robust sigma (degrade deep mosaics to the wide-survey noise) | merge |
 | `sfd.map`, `sfd.python` | path | SFD98 nside-2048 map and a python with healpy | merge |
 | `tap.url` | URL, ESA TAP | TAP service | select |
+| `two_pass.enabled` | bool, false | two-pass VIS+J (pass 1 in the same task; only its PSF-star list is used) | queue |
+| `two_pass.pass1_from` | path, none | reuse an existing single-pass run as pass 1 (symlinks; image lists checked); the task waits for that patch's DONE | queue |
+| `two_pass.pass1_overrides` | `lean` or dict, none | DOLPHOT parameters for pass 1 only (`lean` = SecondPass 0, PSFPhotIt 1, ApCor 0, SigFind 10, SigFinal 10); not with `pass1_from` | queue |
+| `two_pass.nmin, snr_band, sharp_min, sharp_max, crowd, min_stars, last_resort_snr` | 150, 10, -0.04, 0.3, 0.5, 10, 15 | PSF-star selection (psfstars.py); the S/N 15 step only when < min_stars survive S/N 25 (null disables) | queue |
+| `two_pass.fallback_to_single_pass` | bool, true | too few PSF stars: publish single-pass photometry for the patch (pass = 1) instead of failing | queue |
+| `two_pass.keep_pass1` | bool, false | keep `<name>_p1.phot*` after DONE | queue |
+| `retry.VISJ`, `retry.VISJ_two_pass`, `retry.forced`, `retry.<role>` | lists of steps (config.DEFAULT_RETRY) | steps for attempts 1, 2, ...: `margin_arcmin`, `single_pass`, `min_matched`, `overrides` | queue |
+| `science.*` | enabled true, recentre_single_pass true, sharp_zp_min_stars 15, sharp_zp_mag [19, 23.5], sharp_zp_plp 0.9, mer_veto_plp 0.05, mer_add_plp 0.25, fit_1pass/fit_2pass/eecorr (paths, default package data) | science columns written by the merge (science.py) | merge |
+| `ast.*` | enabled false, patches [], n_patches 3, nfake 10000, chunk 1000, imag [20, 28.5], colour [-0.5, 1.5], seed 1, keep_frames true | artificial-star patches (ast.py, `edv ast-setup`); streaming keeps their frames | stream, ast-setup |
+| `cost.*` | visj_core_h 7.25, forced_core_h 1.0, prep_core_h 0.6, pass1_lean_frac 0.4 | cost model of `--dry-run` | run-field |
 | `stream.*` | see below | chunked streaming | edv-run-field |
 | `scheduler.*` | see below | patch job backend | queue, stream |
 
@@ -132,6 +146,7 @@ chunks (stream.py): stage in the chunk's frames (fetch + stage A), run its patch
 | `max_raw_gb` | none | disk budget for raw + chip files (estimate: VIS 7.3 GB, NISP 0.8 GB per frame, each for raw and chips). Staging of the next chunk waits until frames can be deleted; if one chunk alone exceeds it the run proceeds and logs a warning |
 | `lookahead` | 1 | chunks staged (fetch + stage A) while the current chunk runs; 0 = sequential. Stage A cores add to the queue cores |
 | `delete_raw_after_prep` | true | delete the raw file right after stage A (not needed afterwards; halves the disk use). false = keep it until the frame's last task is done |
+| `gc_gaveup` | true | tasks that gave up (retries used up) count as finished for the clean-up, so they do not pin their frames |
 | `delete_mosaics` | false | true: save each patch's merge ring/core stamps (`<name>.ring.npz`) after its VIS+J run and delete a tile's mosaic when all its patches have them. Default keeps all mosaics (66 tiles x 1.5 GB ~ 100 GB) |
 
 `stream_ledger.csv` (work dir): `frame, gb, n_patches_needing, n_done, state, n_downloads` (needing/done count tasks = depth x
