@@ -19,6 +19,7 @@ Patches without a DONE marker are skipped and listed in the metadata ("missing_p
 from __future__ import annotations
 
 import glob
+import json
 import os
 import re
 import time
@@ -152,15 +153,18 @@ def do_patch(name, with_mer=True, with_ring=True):
         df[f"mag_{b}"] = col(mc[0]).astype(np.float32)
         for kk, n in PERF:
             df[f"{kk}_{b}"] = col(f"{n}, {f}").astype(np.int8 if kk == "flag" else np.float32)
-    # forced band(s): warm-start run in patches_H/<name> (the "H" role; filters from cfg.bands["H"], NIR_H by default,
-    # NIR_J when bands = {VISJ: [VIS, NIR_H], H: [NIR_J]}), same star order as the joint .phot
-    hdir = f"{W}/patches_H/{name}"
-    if os.path.exists(f"{hdir}/DONE"):
+    # forced roles: warm-start runs in patches_H/<name> (role H) or patches_<role>/<name>, filters from cfg.bands[role]
+    # (H: NIR_H by default, NIR_J when bands = {VISJ: [VIS, NIR_H], H: [NIR_J]}), same star order as the joint .phot
+    from .run_patch import role_dir
+    for role in cfg.forced_roles:
+        hdir = f"{W}/{role_dir(role)}/{name}"
+        if not os.path.exists(f"{hdir}/DONE"):
+            continue
         hp, hdesc = read_phot(hdir, name)
         if len(hp) != n_all or not np.array_equal(hp[:, 2:4], np.r_[ph_all_xy]):
-            raise RuntimeError(f"{name}: forced-run rows do not line up with the joint-run rows")
+            raise RuntimeError(f"{name}: forced-run ({role}) rows do not line up with the joint-run rows")
         hp = hp[own]
-        hcol = lambda n: hp[:, hdesc.index(n)]
+        hcol = lambda n, hp=hp, hdesc=hdesc: hp[:, hdesc.index(n)]
         for f, b in FILTERS:
             mc = [d for d in hdesc if re.match(rf"Instrumental (AB|VEGA)MAG magnitude, {f}$", d)]
             if not mc or f"mag_{b}" in df:
@@ -168,6 +172,10 @@ def do_patch(name, with_mer=True, with_ring=True):
             df[f"mag_{b}"] = hcol(mc[0]).astype(np.float32)
             for kk, n in PERF:
                 df[f"{kk}_{b}"] = hcol(f"{n}, {f}").astype(np.int8 if kk == "flag" else np.float32)
+    # photometry pass of this patch (2 = two-pass, 1 = single pass or a two-pass patch that fell back to single pass)
+    prov = f"{pdir}/provenance.json"
+    pinfo = json.load(open(prov)) if os.path.exists(prov) else {}
+    df["pass"] = np.int8(pinfo.get("pass") or (2 if cfg.two_pass.get("enabled") else 1))
     sp, gal = starcut.classify(col, "paper")
     ss, _ = starcut.classify(col, "strict")
     df["star_paper"], df["star_strict"], df["galaxy"] = sp, ss, gal
@@ -205,7 +213,10 @@ def do_patch(name, with_mer=True, with_ring=True):
     else:
         df["ring_med"], df["core_flux"], df["sig_ring"] = ring_stamps(cfg, r, name, c, todo)
     return name, df, dict(name=name, n_phot=n_all, n_owned=int(own.sum()), n_paper=int(sp.sum()), n_mer=int(ok.sum()),
-                          sec=round(time.time() - t0, 1))
+                          sec=round(time.time() - t0, 1), **{"pass": int(df["pass"].iloc[0]) if len(df) else None},
+                          fallback=pinfo.get("fallback", ""), attempt=pinfo.get("attempt", 0),
+                          margin_arcmin=pinfo.get("margin_arcmin"), cpu_core_h=pinfo.get("cpu_core_h"),
+                          pass1_cpu_core_h=(pinfo.get("pass1") or {}).get("cpu_core_h"))
 
 
 def run_merge(cfg, depth=None, nproc=None, out=None):
@@ -235,6 +246,10 @@ def run_merge(cfg, depth=None, nproc=None, out=None):
     fpsf = ring.apply_veto(cat)
     sfd.deredden(cat, sfd.ebv_sfd(cat.ra.values, cat.dec.values, cfg.sfd))
     print(f"SFD E(B-V): median {np.median(cat.ebv_sfd):.4f}, range {cat.ebv_sfd.min():.4f}-{cat.ebv_sfd.max():.4f}")
+    sci_meta = {}
+    if cfg.science.get("enabled", True):
+        from . import science
+        sci_meta = science.add_columns(cat, cfg.science)
 
     pd.DataFrame(stats).sort_values("name").to_csv(out.replace(".parquet", "_patch_stats.csv"), index=False)
     C0 = cfg.centre
@@ -249,7 +264,12 @@ def run_merge(cfg, depth=None, nproc=None, out=None):
             "ebv_sfd": "SFD98 E(B-V) at the source (raw SFD scale, nside-2048 map)",
             "mag0": "mag0_* = mag_* - R * ebv_sfd with R = " + str(sfd.R_EXT) + "; 99 = no measurement",
             "ebv": "MER GAL_EBV of the matched/nearest MER source (different scale; prefer ebv_sfd)",
-            "bands": f"joint fit: {cfg.bands['VISJ']}; forced warm-start run at the joint-fit positions: {cfg.bands['H']}"}
+            "bands": f"joint fit: {cfg.bands['VISJ']}; forced warm-start runs at the joint-fit positions: "
+                     + "; ".join(f"{r}: {cfg.bands[r]}" for r in cfg.forced_roles),
+            "pass": "2 = two-pass photometry, 1 = single pass (or a two-pass patch that fell back to single pass, see "
+                    "_patch_stats.csv fallback)",
+            "gave_up_patches": ",".join(sorted(n for n in patches.name if os.path.exists(f"{depth.work_dir}/patches/{n}/GAVEUP"))),
+            **sci_meta}
     import pyarrow as pa
     import pyarrow.parquet as pq
     tab = pa.Table.from_pandas(cat, preserve_index=False)

@@ -92,7 +92,9 @@ def print_plan(cfg, info, depths, steps, chunked):
                                    for d in depths))
     print(f"  frames: {v['nframes']} ({v['n_vis']} VIS x {GB_VIS} GB + {v['n_nisp']} NISP x {GB_NISP} GB = {v['gb_frames_all']:.0f} GB); "
           f"{v['n_missing']} not on disk yet")
-    print(f"  patches: {len(pat)} in {pat.tile.nunique()} tiles; tasks: {len(pat) * 2 * len(depths)} (VIS+J and H per depth)")
+    nroles = len(cfg.roles)
+    print(f"  patches: {len(pat)} in {pat.tile.nunique()} tiles; tasks: {len(pat) * nroles * len(depths)} "
+          f"({' + '.join(cfg.roles)} per depth)")
     dl = v["gb_frames_dl"] + v["gb_mosaics"] + v["gb_mer"]
     print(f"  estimated download: frames {v['gb_frames_dl']:.0f} GB + {v['n_mosaics']} mosaics {v['gb_mosaics']:.0f} GB + "
           f"{v['n_mer']} MER catalogues {v['gb_mer']:.0f} GB = {dl:.0f} GB")
@@ -112,8 +114,61 @@ def print_plan(cfg, info, depths, steps, chunked):
           f"scheduler {sc.get('kind', 'local')}: " + (f"{c['jobs']} jobs x {c['threads']} threads = {int(c['jobs']) * int(c['threads'])}"
           if sc.get("kind", "local") == "local" else f"request_cpus {sc.get('request_cpus', c['threads'])} per job")
           + f"; overlap: queue.wait_for_stage_a = {cfg.queue.get('wait_for_stage_a')}")
+    cost = cost_estimate(cfg, len(pat), depths)
+    print("  " + cost["text"].replace("\n", "\n  "))
     print("  stages: " + ", ".join(f"{s}[{status(cfg, s, depths)}]" for s in steps))
     return v, dl
+
+
+def cost_estimate(cfg, npatch, depths=None):
+    """Core-hour estimate from ``cost:`` (config.DEFAULT_COST). Returns a dict with the numbers and a text block."""
+    depths = list(depths or cfg.depths)
+    c = cfg.cost
+    tp = cfg.two_pass
+    two = bool(tp.get("enabled"))
+    if not two:
+        mode, p1 = "single pass", 0.0
+    elif tp.get("pass1_from"):
+        mode, p1 = "two pass, pass 1 linked from an existing single-pass run (already paid)", 0.0
+    elif tp.get("pass1_overrides"):
+        mode, p1 = f"two pass, lean pass 1 in the same task ({tp['pass1_overrides']})", float(c["pass1_lean_frac"])
+    else:
+        mode, p1 = "two pass, standard pass 1 in the same task", 1.0
+    nforced = len(cfg.forced_roles)
+    prep = 0.0 if (two and tp.get("pass1_from")) else c["prep_core_h"]       # linked: chips already prepped
+    per = prep + c["visj_core_h"] * (1 + p1) + c["forced_core_h"] * nforced
+    single = c["prep_core_h"] + c["visj_core_h"] + c["forced_core_h"] * nforced
+    tot = per * npatch * len(depths)
+    out = dict(mode=mode, core_h_per_patch=per, core_h=tot, ratio_to_single=per / single)
+    try:
+        from .region import make_region
+        area = make_region(cfg).area_deg2()
+        out["area_deg2"] = area
+        atxt = f"region area {area:.2f} deg2 ({npatch / area:.0f} patches/deg2; ~{tot / len(depths) / area:.0f} core-h/deg2)"
+    except Exception:
+        atxt = "region area n/a"
+    lines = [f"cost model ({mode}): {per:.1f} core-h/patch = prep {prep:g} + VIS+J {c['visj_core_h']} x "
+             f"(1 + pass-1 {p1:g}) + {nforced} forced x {c['forced_core_h']}  ({per / single:.2f}x single pass)",
+             f"estimated total {tot:.0f} core-h for {npatch} patches x {len(depths)} depth(s); {atxt}"]
+    if cfg.scheduler.get("kind", "local") == "local":
+        ncore = int(cfg.cores["jobs"]) * int(cfg.cores["threads"])
+        lines.append(f"at {cfg.cores['jobs']} x {cfg.cores['threads']} = {ncore} cores: ~{tot / ncore:.0f} h wall "
+                     f"(~{tot / ncore / 24:.1f} d); DOLPHOT scales poorly with threads, so more jobs x fewer threads is cheaper")
+    if two:
+        lines.append("two-pass extras: ~2 % of patches fall back to single pass (Ret II 4/238, Eri VI 1/232), each costing one "
+                     "more VIS+J run when pass 1 was lean")
+    out["text"] = "\n".join(lines)
+    return out
+
+
+def print_patches(cfg, pat):
+    """Patch list (with phi1, phi2 for strips)."""
+    cols = ["name", "tile", "ra", "dec", "r_deg"] + (["region_frac"] if "region_frac" in pat else [])
+    p = pat[cols].copy()
+    if cfg.region.get("kind") == "strip":
+        from .region import make_region
+        p["phi1"], p["phi2"] = make_region(cfg).frame.to_phi(p.ra.values, p.dec.values)
+    print(p.round(4).to_string(index=False))
 
 
 def status(cfg, stage, depths):
@@ -127,7 +182,8 @@ def status(cfg, stage, depths):
         import pandas as pd
         n = len(pd.read_csv(cfg.patches_csv))
         nd = sum(len(glob.glob(f"{cfg.depths[d].work_dir}/patches*/*/DONE")) for d in depths)
-        return f"{nd}/{n * 2 * len(depths)} tasks done"
+        ng = sum(len(glob.glob(f"{cfg.depths[d].work_dir}/patches*/*/GAVEUP")) for d in depths)
+        return f"{nd}/{n * len(cfg.roles) * len(depths)} tasks done" + (f", {ng} gave up" if ng else "")
     if stage == "prep":
         return f"{len(glob.glob(cfg.chips_dir + '/*.chips.json'))} frames prepped"
     return "run"
@@ -186,7 +242,7 @@ def _wait(procs, cfg, depths, every=300):
         print(f"{time.strftime('%H:%M:%S')} {n} finished", flush=True)
 
 
-def run_field(cfg, steps=None, depth=None, dry_run=False, yes=False, chunked=False):
+def run_field(cfg, steps=None, depth=None, dry_run=False, yes=False, chunked=False, list_patches=False):
     depths = [depth] if depth else list(cfg.depths)
     if depth and depth not in cfg.depths:
         raise SystemExit(f"unknown depth {depth}; config has {list(cfg.depths)}")
@@ -199,6 +255,8 @@ def run_field(cfg, steps=None, depth=None, dry_run=False, yes=False, chunked=Fal
         raise SystemExit(f"unknown steps {unknown}; choose from {ORDER}")
     info = plan(cfg, depths)
     v, dl = print_plan(cfg, info, depths, steps, chunked)
+    if list_patches:
+        print_patches(cfg, info["patches"])
     if dry_run:
         print("dry run: nothing done.")
         return
@@ -262,8 +320,62 @@ def main(argv=None):
     ap.add_argument("--dry-run", action="store_true", help="print the plan and estimated volumes, do nothing")
     ap.add_argument("--yes", action="store_true", help="do not ask for confirmation before downloading")
     ap.add_argument("--chunked", action="store_true", help="chunked streaming mode (same as stream.enabled: true)")
+    ap.add_argument("--list-patches", action="store_true", help="print the patch list (with phi1, phi2 for strips)")
     a = ap.parse_args(argv)
-    run_field(load_config(a.config), a.steps.split(",") if a.steps else None, a.depth, a.dry_run, a.yes, a.chunked)
+    run_field(load_config(a.config), a.steps.split(",") if a.steps else None, a.depth, a.dry_run, a.yes, a.chunked,
+              a.list_patches)
+
+
+def field_status(cfg, depths=None, write=True):
+    """Per depth and role: done / gave up / failed (retry pending) / to do, fallbacks, CPU used; writes failed_tasks.csv."""
+    import json
+    from .queue import task_report
+    from .run_patch import role_dir
+    depths = list(depths or cfg.depths)
+    pat = pd.read_csv(cfg.patches_csv)
+
+    class _R:          # light runner: paths only (no frame tables)
+        def __init__(self, d):
+            self.w = cfg.depths[d].work_dir
+
+        def pdir(self, n, b):
+            return f"{self.w}/{role_dir(b)}/{n}"
+
+        def attempts(self, n, b):
+            p = f"{self.pdir(n, b)}/attempts.json"
+            return json.load(open(p)) if os.path.exists(p) else []
+    runners = {d: _R(d) for d in depths}
+    tasks = [(d, n, b) for d in depths for n in pat.name for b in cfg.roles]
+    rows = []
+    for d in depths:
+        for b in cfg.roles:
+            st = dict(depth=d, band=b, done=0, gaveup=0, failed=0, todo=0, pass1=0, core_h=0.0)
+            for n in pat.name:
+                p = runners[d].pdir(n, b)
+                if os.path.exists(f"{p}/DONE"):
+                    st["done"] += 1
+                    if os.path.exists(f"{p}/provenance.json"):
+                        pv = json.load(open(f"{p}/provenance.json"))
+                        st["core_h"] += float(pv.get("cpu_core_h") or 0) + float((pv.get("pass1") or {}).get("cpu_core_h") or 0)
+                        st["pass1"] += int(b == "VISJ" and pv.get("pass") == 1 and bool(cfg.two_pass.get("enabled")))
+                elif os.path.exists(f"{p}/GAVEUP"):
+                    st["gaveup"] += 1
+                elif os.path.exists(f"{p}/FAILED"):
+                    st["failed"] += 1
+                else:
+                    st["todo"] += 1
+            rows.append(st)
+    tab = pd.DataFrame(rows).rename(columns={"pass1": "single_pass_fallbacks", "core_h": "cpu_core_h(provenance)"})
+    print(tab.round(1).to_string(index=False))
+    rep = task_report(cfg, runners, tasks)
+    if write:
+        path = os.path.join(cfg.work_dir, "failed_tasks.csv")
+        os.makedirs(cfg.work_dir, exist_ok=True)
+        rep.to_csv(path, index=False)
+        print(f"{len(rep)} tasks failed at least once or used a fallback -> {path}")
+    if len(rep):
+        print(rep[["depth", "patch", "band", "state", "n_failed", "fallback", "last_error"]].to_string(index=False))
+    return tab, rep
 
 
 if __name__ == "__main__":

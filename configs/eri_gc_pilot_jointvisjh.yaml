@@ -1,0 +1,82 @@
+# Eridanus GC PILOT, JOINT VIS + J + H (single pass, NO forced pass): same region, patches, frames and chip pool as
+# eri_gc_pilot.yaml (data/eri_gc_pilot, work/eri_gc_pilot/chips), own work dir, logs and catalogue.
+# Purpose: forced vs joint H. Evidence so far: in Eri VI the forced-H valid fraction tracks H S/N > 5 (0.85 vs 0.81 at
+#   I 25-25.5; 0.52 vs 0.44 at 25.5-26), so joint H is not expected to add depth. The comparison is about robustness
+#   (forced-H segfaults, HANDOFF section 2b; but a crash of the joint run loses the whole patch, not just H) and colour
+#   precision. Compare with eri_gc_pilot: star_complete counts, H completeness vs I, the I-H width of the cluster
+#   sequence, and the per-patch sharp_zp recentring. Note: the classifiers (star_complete) were calibrated on VIS+J joint
+#   runs; with H in the joint fit the global sharp/round/crowd change, so the per-patch sharp_zp recentring matters here.
+# Images per patch: ~83 VIS+J + ~13 H + 1 reference ~ 97 < MAXNIMG 256.
+# Order: right after eri_gc_pilot.yaml has finished stage A, on the same chips, before or in parallel with the 2-pass:
+#   edv run-field --config configs/eri_gc_pilot_jointvisjh.yaml --dry-run
+#   nohup edv run-field --config configs/eri_gc_pilot_jointvisjh.yaml --steps queue,merge --yes >> eri_gc_pilot_jointvisjh.out 2>&1 < /dev/null &
+# (FNAL machines and chip-pool sharing: see eri_gc_pilot.yaml.)
+name: eri_gc_pilot_jointvisjh
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
+centre: {ra: 66.185608, dec: -21.186781}  # Eridanus (Baumgardt); m-M 19.64, r_t 0.106 deg
+rmax_deg: 0.52            # disk radius + patch half-diagonal margin (0.4 + 0.12)
+
+region:
+  kind: disk
+  radius_deg: 0.4
+  n_sample: 200000
+  seed: 1
+  require_vis_coverage: true
+
+paths:
+  chips_dir: work/eri_gc_pilot/chips
+  patches_csv: data/eri_gc_pilot/patches.csv
+  results_dir: results/eri_gc_pilot
+  log_dir: work/eri_gc_pilot_jointvisjh   # stage logs here, not in work/eri_gc_pilot
+
+frame_sets:
+  - name: all
+    raw_dir: data/eri_gc_pilot/raw
+    frames_csv: data/eri_gc_pilot/frames.csv
+    fetch_log: data/eri_gc_pilot/fetch.log
+
+frame_select:
+  pad_deg: 0.6                            # TAP cone = radius + pad (frames are ~0.7 deg wide)
+  filters: [VIS, NIR_J, NIR_H]            # no Y (handoff section 6). The band test found Y ~10% worse than J/H for this target
+
+mosaics:
+  dir: data/eri_gc_pilot/mosaic
+  csv: data/eri_gc_pilot/mosaics_query.csv
+  tiling: wide
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/eri_gc_pilot/mer/EUC_MER_FINAL-CAT_*.fits   # filled by `edv fetch --mer`
+
+depths:
+  all: {observations: null, work_dir: work/eri_gc_pilot_jointvisjh, out: results/eri_gc_pilot/eri_gc_pilot_jointvisjh_dolphot.parquet}
+
+bands: {VISJ: [VIS, NIR_J, NIR_H], H: []}  # all three fitted jointly; empty H role = no forced pass
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}
+  maxnimg: 256
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.0}                  # VIS, J and H frames all chosen with the joint pad
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true                            # keep <name>.phot.<i>.psf.fits (needed for artificial-star tests)
+
+cores:                                    # FNAL des90/des91 (112 cores, 754 GB): ~6 GB RSS per dolphot job
+  prep_nproc: 5                           # stage A 5 x 4 = 20
+  sky_threads: 4
+  jobs: 11                                # stage B 11 x 10 = 110 (lower jobs if another run shares the machine)
+  threads: 10
+queue:
+  wait_for_stage_a: false
+
+# No streaming: the chips are shared with eri_gc_pilot / eri_gc_pilot_2pass.
+# scheduler: {kind: local}
+
+merge:
+  nproc: 16
+  noise_match_sigma: null
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}

@@ -1,0 +1,96 @@
+# Eridanus GC PILOT EXTENSION onto the ENE (leading) tail: strip phi1 = +0.35 .. +1.45 deg along PA 65 from the cluster,
+# |phi2| < 0.6 deg. Single pass DOLPHOT, VIS + NISP J joint, H forced: the SAME mode and parameters as eri_gc_pilot.yaml,
+# so the two catalogues compare directly (and together cover the cluster, both inner tails and the ENE tail to 1.45 deg).
+#
+# Why (eridanus_gc/streammapper/README.md, eridanus_gc/plots/ene_wsw_hess.txt, eridanus_gc/tracer_tests/README.md):
+#  * On the ENE side beyond phi1 ~ 0.6 the MER-based fits prefer m-M ~ 19.0-19.1 (vs 19.6 for the cluster and the WSW tail),
+#    disfavouring 19.64 by dlnL ~ 10 with both MIST and the empirical core isochrone. The excess sits at I_E 22.5-24
+#    (a near-vertical blue plume at I-H ~ -0.3) where MER colours and star/galaxy separation are weakest. The simulation
+#    allows at most -0.15 mag there, the giants show no 19.0 population, and the most likely reading is field halo
+#    turn-off stars plus noise. DOLPHOT colours (17-22% smaller errors, 2.5-3.5x less background at I 24-25.5 in Ret II)
+#    should decide it: does the ENE turn-off/upper MS line up with the cluster's 19.64 sequence (from eri_gc_pilot)?
+#  * The disk of eri_gc_pilot reaches only phi1 ~ 0.4 (0.26 at |phi2| = 0.3), so it cannot test this.
+#  * |phi2| < 0.6 puts on-tail (|phi2| < 0.3, ENE width sigma ~ 0.16) and off-track control (0.35 < |phi2| < 0.6) at the
+#    same phi1 in the same patches.
+# The strip starts at phi1 = 0.35, so a few patches at its WSW end overlap the pilot disk. They are processed twice
+#   (independent catalogues); drop or compare them at analysis time.
+# Size (dry run 2026-12-01): 1.32 deg2 -> 110 patches in 12 tiles; 125 frames (53 VIS + 72 NISP, 444 GB) + 12 mosaics + 57 MER
+#   catalogues = 473 GB download, ~917 GB disk (raw + chip pool); ~974 core-h single pass, ~9 h at 11 x 10 cores.
+#   If disk is short, add `stream: {enabled: true, chunk: tile, max_raw_gb: 300}` and run with --chunked (chips are then
+#   deleted per tile: no later two-pass/ASTs without edv-restage).
+# FNAL run order: independent of the pilot (own data/work dirs, own fetch + stage A; frames shared with the pilot are
+#   downloaded again into data/eri_gc_pilot_ene/raw). Run it on the machine NOT doing eri_gc_pilot's stage A, e.g. des90 once
+#   fornax7_1deg_2pass has finished (~midday 2026-12-01), or on des91 after eri_gc_pilot:
+#   edv-run-field --config configs/eri_gc_pilot_ene.yaml --dry-run --list-patches
+#   nohup edv run-field --config configs/eri_gc_pilot_ene.yaml --yes >> eri_gc_pilot_ene.out 2>&1 < /dev/null &
+#   edv status --config configs/eri_gc_pilot_ene.yaml
+# Two pass later, if the pilot chooses it: copy eri_gc_pilot_2pass.yaml with these paths and pass1_from work/eri_gc_pilot_ene/patches.
+# Written 2026-12-01 (Claude Code), from eri_gc_pilot.yaml (mode, cores, science) and eri_gc_strip.yaml (strip region).
+name: eri_gc_pilot_ene
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
+centre: {ra: 66.185608, dec: -21.186781}  # Eridanus (Baumgardt); phi1 = phi2 = 0
+rmax_deg: 1.69            # strip outer radius from the centre (hypot(1.45, 0.6) = 1.57) + 0.12
+
+region:
+  kind: strip
+  pa_deg: 65                              # +phi1 direction at the centre, east of north (ENE)
+  phi1: [0.35, 1.45]
+  phi2: [-0.6, 0.6]
+  step_arcmin: 0.5
+  require_vis_coverage: true
+  chip_pad_deg: 0.25
+
+paths:
+  chips_dir: work/eri_gc_pilot_ene/chips
+  patches_csv: data/eri_gc_pilot_ene/patches.csv
+  results_dir: results/eri_gc_pilot_ene
+
+frame_sets:
+  - name: all
+    raw_dir: data/eri_gc_pilot_ene/raw
+    frames_csv: data/eri_gc_pilot_ene/frames.csv
+    fetch_log: data/eri_gc_pilot_ene/fetch.log
+
+frame_select:
+  pad_deg: 0.6
+  filters: [VIS, NIR_J, NIR_H]
+  # OPTIONAL Y: as in eri_gc_pilot.yaml (add NIR_Y and bands: {VISJ: [VIS, NIR_J], H: [NIR_H, NIR_Y]}).
+
+mosaics:
+  dir: data/eri_gc_pilot_ene/mosaic
+  csv: data/eri_gc_pilot_ene/mosaics_query.csv
+  tiling: wide
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/eri_gc_pilot_ene/mer/EUC_MER_FINAL-CAT_*.fits   # filled by `edv fetch --mer`
+
+depths:
+  all: {observations: null, work_dir: work/eri_gc_pilot_ene, out: results/eri_gc_pilot_ene/eri_gc_pilot_ene_dolphot.parquet}
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}
+  maxnimg: 256
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.0, H: 1.2}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true                            # ASTs: one on-tail and one control patch at phi1 ~ 0.8-1.0
+
+cores:                                    # FNAL des90/des91 (112 cores, 754 GB): ~6 GB RSS per dolphot job
+  prep_nproc: 5
+  sky_threads: 4
+  jobs: 11                                # lower if another run shares the machine
+  threads: 10
+queue:
+  wait_for_stage_a: false
+
+# ~1.3 deg2: no streaming needed (keep chips for a possible two-pass run and ASTs).
+
+merge:
+  nproc: 16
+  noise_match_sigma: null
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}

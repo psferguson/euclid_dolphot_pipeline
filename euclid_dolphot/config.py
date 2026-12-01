@@ -23,8 +23,34 @@ from typing import Optional
 import yaml
 from astropy.coordinates import SkyCoord
 
-# Filter names (ESA TAP `filter_name`) belonging to each photometry pass.
+# Filter names (ESA TAP `filter_name`) belonging to each photometry pass ("role"). VISJ is the joint (detection) run;
+# every other role is a forced warm-start run at the VISJ positions (H by default; e.g. add ``Y: [NIR_Y]`` for a forced
+# Y pass, which also needs NIR_Y in frame_select.filters). Role H lives in patches_H/, any other role R in patches_R/.
 DEFAULT_BANDS = {"VISJ": ["VIS", "NIR_J"], "H": ["NIR_H"]}
+
+# Automatic retries of a failed task (run_patch.Runner.run). Each step is applied on top of the config for one more
+# attempt; the queue retries a task until its steps are used up, then gives up (GAVEUP marker, failed_tasks.csv).
+#   margin_arcmin  rerun with another margin (the fix that worked for the NaN crash in eri6 t102037375_00 and aaublob
+#                  t102032060_02; changes the chip list, so a two-pass patch reruns pass 1 too)
+#   single_pass    two-pass VISJ only: give up on pass 2 and publish single-pass photometry for this patch (pass = 1 in
+#                  the catalogue). Ret II / Eri VI pass-2 NaN crashes reproduced on plain retries; their pass 1 had
+#                  succeeded, and Eri VI t102039200_20 was back-filled this way by hand.
+#   min_matched    forced passes: drop images that matched fewer than this many alignment stars in the failed attempt's
+#                  log (hypothesis for the H segfaults after "Reading <name>.xyt", HANDOFF section 2b; unverified)
+#   overrides      DOLPHOT parameter overrides for the main run of this attempt
+DEFAULT_RETRY = {
+    "VISJ": [{"margin_arcmin": 0.6}],
+    "VISJ_two_pass": [{"single_pass": True}, {"single_pass": True, "margin_arcmin": 0.6}],
+    "forced": [{"min_matched": 50}, {"min_matched": 50, "margin_arcmin": 0.6}],
+}
+
+# Cost model for the plan (core-hours per patch). Evidence: eridanus_gc/dolphot_assessment/README.md section 4 (VIS+J
+# 5.5-9, H forced 1, stage A 0.6 core-h/patch), queue logs of eri6_1deg / eri6_1deg_2pass / aaublob (VIS+J median 8.3-8.8
+# core-h at 24 threads; pass 2 4.2 core-h at 12 threads -> core-h depends on the thread count, DOLPHOT scales poorly).
+# pass1_lean_frac = cost of a lean pass 1 relative to a full VIS+J run: an estimate (HANDOFF section 1: 30-50 %), not
+# yet benchmarked.
+DEFAULT_COST = {"visj_core_h": 7.25, "forced_core_h": 1.0, "prep_core_h": 0.6, "pass1_lean_frac": 0.4,
+                "gb_out_per_patch": 0.03}
 
 
 @dataclass
@@ -82,6 +108,11 @@ class Config:
     stream: dict = field(default_factory=lambda: {"enabled": False})
     keep_psf: bool = True                 # keep <name>.phot.<i>.psf.fits (needed by DOLPHOT's FakeStars mode)
     two_pass: dict = field(default_factory=lambda: {"enabled": False})   # see run_patch.py / configs/README.md
+    retry: dict = field(default_factory=lambda: {k: [dict(s) for s in v] for k, v in DEFAULT_RETRY.items()})
+    cost: dict = field(default_factory=lambda: dict(DEFAULT_COST))
+    science: dict = field(default_factory=lambda: {"enabled": True})     # science.py: columns added by the merge
+    ast: dict = field(default_factory=lambda: {"enabled": False})        # ast.py: artificial-star setup
+    cleanup: dict = field(default_factory=dict)                          # per-patch clean-up after DONE (run_patch)
     log_dir: Optional[str] = None         # stage logs; default = parent of chips_dir
 
     # -- derived -------------------------------------------------------------------------------------------------
@@ -120,12 +151,46 @@ class Config:
             name = next(iter(self.depths))
         return self.depths[name]
 
+    @property
+    def forced_roles(self) -> list:
+        """Forced warm-start roles (every role but VISJ), in config order."""
+        return [b for b in self.bands if b != "VISJ"]
+
+    @property
+    def roles(self) -> list:
+        return ["VISJ"] + self.forced_roles
+
+    def retry_steps(self, band: str) -> list:
+        """Retry ladder of a task role (see DEFAULT_RETRY)."""
+        if band == "VISJ":
+            return list(self.retry.get("VISJ_two_pass" if self.two_pass.get("enabled") else "VISJ") or [])
+        return list(self.retry.get(band, self.retry.get("forced")) or [])
+
     def margin(self, patch: str) -> float:
         return float(self.margin_overrides.get(patch, self.margin_arcmin))
 
     def out_parquet(self, depth: str) -> str:
         d = self.depths[depth]
         return d.out or os.path.join(self.results_dir, f"{self.name}_{depth}_dolphot.parquet")
+
+
+def expand_bands(bands):
+    """Normalise ``bands:``. VISJ = the joint run. Every other role is a FORCED warm-start pass; a role listing several
+    filters becomes one forced pass per filter (``H: [NIR_H, NIR_Y]`` -> H: [NIR_H] in patches_H/ and Y: [NIR_Y] in
+    patches_Y/; the role of an extra filter is its band letter, or <role>_<letter> if that name is taken). A role with no
+    filters (``H: []``) is dropped: no forced pass at all (e.g. VIS, J and H all in the joint run)."""
+    out = {"VISJ": list(bands.get("VISJ") or [])}
+    for role, filts in bands.items():
+        if role == "VISJ" or not filts:
+            continue
+        filts = list(filts)
+        out[role] = [filts[0]]
+        for f in filts[1:]:
+            name = f.split("_")[-1]
+            if name in out or name in bands:
+                name = f"{role}_{name}"
+            out[name] = [f]
+    return out
 
 
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
@@ -208,12 +273,12 @@ def load_config(path: str) -> Config:
         sfd=sfd,
     )
     for key in ("margin_arcmin", "margin_overrides", "frame_pad", "ref", "cores", "queue", "merge", "tap",
-                "frame_select", "scheduler", "stream"):
+                "frame_select", "scheduler", "stream", "retry", "cost", "science", "ast", "cleanup"):
         if key in c and c[key] is not None:
             cur = getattr(cfg, key)
             setattr(cfg, key, {**cur, **c[key]} if isinstance(cur, dict) else c[key])
     if c.get("bands"):
-        cfg.bands = {k: list(v) for k, v in c["bands"].items()}
+        cfg.bands = expand_bands(c["bands"])
     cfg.mosaic_tiling = str(mos.get("tiling", "wide"))
     if cfg.mosaic_tiling not in ("wide", "deep", "any"):
         raise ValueError(f"mosaics.tiling must be wide|deep|any, got {cfg.mosaic_tiling!r}")
@@ -223,6 +288,22 @@ def load_config(path: str) -> Config:
     tp["enabled"] = bool(tp.get("enabled", False))
     if tp.get("pass1_from"):
         tp["pass1_from"] = P(tp["pass1_from"])
+    if tp.get("pass1_overrides") == "lean":
+        from .tools import LEAN_PASS1
+        tp["pass1_overrides"] = dict(LEAN_PASS1)
+    elif tp.get("pass1_overrides") and not isinstance(tp["pass1_overrides"], dict):
+        raise ValueError("two_pass.pass1_overrides must be 'lean' or a dict of DOLPHOT parameters")
+    if tp.get("pass1_overrides") and tp.get("pass1_from"):
+        raise ValueError("two_pass.pass1_overrides cannot be combined with pass1_from (pass 1 is reused, not run)")
     cfg.two_pass = tp
     cfg.margin_overrides = {str(k): float(v) for k, v in cfg.margin_overrides.items()}
+    for r in cfg.forced_roles:
+        cfg.frame_pad.setdefault(r, 1.2)
+    if "VISJ" not in cfg.bands or not cfg.bands["VISJ"]:
+        raise ValueError("bands must contain the joint role VISJ with at least one filter")
+    sel_f = set(cfg.frame_select.get("filters") or ("VIS", "NIR_J", "NIR_H"))
+    missing = {f for v in cfg.bands.values() for f in v} - sel_f
+    if missing:
+        raise ValueError(f"bands use {sorted(missing)} but frame_select.filters is {sorted(sel_f)}: add them there "
+                         f"(frames of those filters would never be selected or fetched)")
     return cfg

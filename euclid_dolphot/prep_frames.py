@@ -2,7 +2,9 @@
 
 For each raw frame that is complete (no ``.part``) and not yet done:
   copy -> vismask/nispmask -> splitgroups -> drop empty chips and chips whose centre is farther than ``rmax_deg`` from
-  the field centre -> calcsky on the rest (threaded, one retry, a chip that fails twice is dropped and listed in
+  the field centre (strip/polygon regions: also chips whose centre is farther than ``region.chip_pad_deg``, default 0.25,
+  outside the region: patch cores reach 0.09 deg beyond it, plus the 0.4' margin and a NISP detector half-diagonal of
+  0.12 deg) -> calcsky on the rest (threaded, one retry, a chip that fails twice is dropped and listed in
   ``<frame>.dropped.json``) -> write ``<frame>.chips.json`` (chip name, size, corner RA/Dec) as the done marker.
 
 A frame without marker is redone from a fresh copy (an interrupted run may have dropped chips), so never delete raw
@@ -37,6 +39,11 @@ def prep_frame(args):
     cfg, fname, raw_dir, sky_threads = args
     tools.set_bin_dir(cfg.bin_dir)
     C0 = cfg.centre
+    reg = None
+    if cfg.region.get("kind") in ("strip", "polygon"):
+        from .region import make_region
+        reg = make_region(cfg)
+        pad = float(cfg.region.get("chip_pad_deg", 0.25))
     src = f"{raw_dir}/{fname}"
     dst = f"{cfg.chips_dir}/{fname}"
     marker = dst.replace(".fits", ".chips.json")
@@ -57,7 +64,8 @@ def prep_frame(args):
         w = WCS(h)
         nx, ny = h["NAXIS1"], h["NAXIS2"]
         ra, dec = w.pixel_to_world_values([0, nx - 1, nx - 1, 0, nx / 2], [0, 0, ny - 1, ny - 1, ny / 2])
-        if SkyCoord(ra[4], dec[4], unit="deg").separation(C0).deg > cfg.rmax_deg:
+        if SkyCoord(ra[4], dec[4], unit="deg").separation(C0).deg > cfg.rmax_deg or \
+                (reg is not None and not bool(reg.contains(ra[4], dec[4], pad))):
             _rm_chip(c)
             continue
         keep.append((c, nx, ny, ra, dec))

@@ -153,6 +153,24 @@ def select_frames_disk(query: pd.DataFrame, ra0, dec0, radius_deg) -> pd.DataFra
     return d.sort_values(["instrument_name", "filter_name", "observation_id", "frame_seq"]).reset_index(drop=True)
 
 
+def select_frames_region(query: pd.DataFrame, region, step_arcmin=3.0) -> pd.DataFrame:
+    """Frames whose footprint touches a strip/polygon region: a point of a ``step_arcmin`` grid over the region lies in
+    the footprint, or a footprint vertex lies in the region (gnomonic plane about the region's centre; footprint edges
+    are great circles, hence straight lines there)."""
+    ra, dec = region.grid(step_arcmin) if hasattr(region, "grid") else region.sample()[:2]
+    if not hasattr(region, "grid"):
+        ra, dec = ra[::max(1, len(ra) // 20000)], dec[::max(1, len(dec) // 20000)]
+    px, py = tangent(ra, dec, region.ra0, region.dec0)
+    rows = []
+    for s in query.stc_s:
+        v = parse_stc(s)
+        x, y = tangent(*v.T, region.ra0, region.dec0)
+        p = Path(np.c_[x, y])
+        rows.append(bool(p.contains_points(np.c_[px, py]).any() or region.contains(v[:, 0], v[:, 1]).any()))
+    d = query[rows]
+    return d.sort_values(["instrument_name", "filter_name", "observation_id", "frame_seq"]).reset_index(drop=True)
+
+
 # ------------------------------------------------------------------------------------------------------ download
 def frame_key(file_path, file_name):
     """S3 key of a catalogue row: '/data/euclid/repository_dr1/DR1/R1/NIR/3406' -> 'dr1/NIR/3406/<file_name>'."""
@@ -253,6 +271,9 @@ def tap_radius(cfg, radius=None):
         return float(radius)
     if rg["kind"] == "disk":
         return rg["radius_deg"] + float(cfg.frame_select.get("pad_deg", 0.6))
+    if rg["kind"] in ("strip", "polygon"):
+        from .region import make_region
+        return make_region(cfg).outer_radius_deg() + float(cfg.frame_select.get("pad_deg", 0.6))
     return float(cfg.frame_select.get("radius_deg", 0.6))
 
 
@@ -264,6 +285,9 @@ def select_frame_table(cfg, radius=None, query=None):
     q = query if query is not None else query_calibrated_frames(cfg.ra0, cfg.dec0, rad, cfg.tap["url"])
     if rg["kind"] == "disk":
         sel = select_frames_disk(q, cfg.ra0, cfg.dec0, rg["radius_deg"])
+    elif rg["kind"] in ("strip", "polygon"):
+        from .region import make_region
+        sel = select_frames_region(q, make_region(cfg))
     else:
         c = np.cos(np.radians(cfg.dec0))
         sel = select_frames_box(q, cfg.ra0, cfg.dec0, abs(rg["ra"][1] - rg["ra"][0]) * 0.5 * c * 3600,

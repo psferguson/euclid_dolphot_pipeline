@@ -1,0 +1,117 @@
+# Eridanus GC tidal-tail STRIP: 3.5 x 1 deg great-circle strip along PA 65 through the cluster (wide survey).
+# phi1 = -2.0 .. +1.5 deg along PA 65 (E of N) from Eridanus, |phi2| < 0.5 deg. VIS + NISP J joint, H forced.
+# DO NOT launch before the pilot (configs/eri_gc_pilot*.yaml) has passed the go / no-go test of
+# eridanus_gc/dolphot_assessment/README.md v2 and decided single vs two pass. Then:
+#   edv-run-field --config configs/eri_gc_strip.yaml --dry-run --list-patches      # patches, frames, GB, core-h
+#   nohup edv-run-field --config configs/eri_gc_strip.yaml --yes > eri_gc_strip.out 2>&1 &
+#   edv status --config configs/eri_gc_strip.yaml                                  # progress, gave-up tasks, fallbacks
+# Mode: TWO PASS in one task per patch (pass 1 is not a separate run: no pass-1 forced H, merge or science products; its
+#   .phot is deleted once pass 2 is DONE). Two-pass sharp locus is stable (no per-patch recentring); crashing or sparse
+#   pass-2 patches fall back to single-pass photometry (pass = 1 column) instead of leaving holes (Ret II lost 4/238).
+#   For SINGLE PASS set two_pass.enabled: false (science.recentre_single_pass then recentres star_complete per patch).
+#   Lean pass 1 (two_pass.pass1_overrides: lean) is OFF until the pilot benchmark (eri_gc_pilot_2pass_lean.yaml +
+#   edv compare-psfstars) shows the same PSF-star lists; it would cut the cost from ~1.8x to ~1.3x single pass.
+# Size (dry run 2026-11-30): see the PR / README; ~3.5 deg2, ~250 patches, ~9 core-h per patch single pass.
+# Streamed one MER tile at a time; max_raw_gb bounds raw + chips on disk.
+name: eri_gc_strip
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
+centre: {ra: 66.185608, dec: -21.186781}  # Eridanus (Baumgardt); phi1 = phi2 = 0
+rmax_deg: 2.19            # strip outer radius from the centre (2.06) + 0.12; strips also filter chips by chip_pad_deg
+
+region:
+  kind: strip
+  pa_deg: 65                              # +phi1 direction at the centre, east of north
+  phi1: [-2.0, 1.5]
+  phi2: [-0.5, 0.5]
+  step_arcmin: 0.5                        # sampling grid for the patch layout
+  require_vis_coverage: true
+  chip_pad_deg: 0.25                      # stage A keeps chips whose centre is within 0.25 deg of the strip
+
+paths:
+  chips_dir: work/eri_gc_strip/chips
+  patches_csv: data/eri_gc_strip/patches.csv
+  results_dir: results/eri_gc_strip
+
+frame_sets:
+  - name: all
+    raw_dir: data/eri_gc_strip/raw
+    frames_csv: data/eri_gc_strip/frames.csv
+    fetch_log: data/eri_gc_strip/fetch.log
+
+frame_select:
+  pad_deg: 0.6                            # TAP cone = strip outer radius + pad (frames are ~0.7 deg wide)
+  filters: [VIS, NIR_J, NIR_H]
+
+mosaics:
+  dir: data/eri_gc_strip/mosaic
+  csv: data/eri_gc_strip/mosaics_query.csv
+  tiling: wide
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/eri_gc_strip/mer/EUC_MER_FINAL-CAT_*.fits
+
+depths:
+  all: {observations: null, work_dir: work/eri_gc_strip, out: results/eri_gc_strip/eri_gc_strip_dolphot.parquet}
+
+two_pass:
+  enabled: true
+  pass1_overrides: null                   # 'lean' (tools.LEAN_PASS1) once benchmarked on the pilot
+  keep_pass1: false                       # delete <name>_p1.phot* when the patch is DONE
+  fallback_to_single_pass: true           # too few PSF stars -> single-pass photometry for that patch (pass = 1)
+  nmin: 150
+  snr_band: 10.0
+  sharp_min: -0.04
+  sharp_max: 0.3
+  crowd: 0.5
+  min_stars: 10
+  last_resort_snr: 15                     # one more S/N step only when < min_stars survive S/N >= 25
+
+# retry:                                  # defaults (config.DEFAULT_RETRY): VISJ two pass: single-pass fallback, then
+#   VISJ_two_pass: [{single_pass: true}, {single_pass: true, margin_arcmin: 0.6}]   # the same at a 0.6' margin;
+#   forced: [{min_matched: 50}, {min_matched: 50, margin_arcmin: 0.6}]              # H: drop badly aligned images
+
+science:                                  # columns added by the merge (euclid_dolphot/science.py)
+  enabled: true
+  recentre_single_pass: true              # pass-1 rows: star_complete window centred per patch on sharp_zp
+  mer_veto_plp: 0.05                      # stars_v drops MER matches with point_like_prob <= 0.05
+
+ast:                                      # artificial stars on a few patches (edv ast-setup after the run)
+  enabled: true
+  n_patches: 4                            # spread over the strip (farthest-point), or list them in patches: [...]
+  nfake: 10000
+  keep_frames: true                       # streaming never deletes their frames, so no restage is needed
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}
+  maxnimg: 256
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.0, H: 1.2}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true                            # pass-2 PSF files for ASTs (run_ast.sh uses dolphot_p2.param)
+
+cores:                                    # arnor-sized; set to what is free. DOLPHOT scales poorly: prefer more jobs x fewer threads
+  prep_nproc: 4
+  sky_threads: 4
+  jobs: 12
+  threads: 10
+queue:
+  wait_for_stage_a: false
+
+stream:
+  enabled: true
+  chunk: tile
+  max_raw_gb: 600
+  lookahead: 1
+  delete_raw_after_prep: true
+  gc_gaveup: true
+scheduler: {kind: local}                  # or {kind: condor, request_cpus: 10, request_memory: 32GB, env_setup: "..."}
+
+merge:
+  nproc: 32
+  noise_match_sigma: null
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}

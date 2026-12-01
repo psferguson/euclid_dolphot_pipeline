@@ -49,6 +49,37 @@ PARAM_LINES = [
 ]
 
 
+# Cheaper pass-1 settings for two-pass runs (HANDOFF_pipeline_improvements.md section 1). Pass 1 is only used to pick
+# ~150 bright (S/N >= 25-65), isolated, type-1 PSF/alignment stars (psfstars.select), so faint-source detection, the
+# second detection pass, a second PSF-photometry iteration and aperture corrections are not needed there. PSFres, FitSky
+# and all alignment parameters are kept: the selection relies on pass-1 sharp and crowd. NOT benchmarked yet; opt in
+# with ``two_pass.pass1_overrides: lean`` (or an explicit dict) and check with ``edv compare-psfstars``.
+LEAN_PASS1 = {"SecondPass": 0, "PSFPhotIt": 1, "ApCor": 0, "SigFind": 10, "SigFinal": 10}
+
+
+def override_params(lines, overrides):
+    """Replace (or append) ``key = value`` lines. ``overrides``: dict {key: value}; returns the new list of lines."""
+    if not overrides:
+        return list(lines)
+    out, seen = [], set()
+    for l in lines:
+        k = l.split("=", 1)[0].strip() if "=" in l else None
+        if k in overrides:
+            out.append(f"{k} = {overrides[k]}")
+            seen.add(k)
+        else:
+            out.append(l)
+    return out + [f"{k} = {v}" for k, v in overrides.items() if k not in seen]
+
+
+def write_param(src, dst, overrides=None, drop_keys=()):
+    """Copy a dolphot param file, applying ``overrides`` and dropping lines whose key is in ``drop_keys``."""
+    lines = [l for l in open(src).read().splitlines()
+             if not ("=" in l and l.split("=", 1)[0].strip() in drop_keys)]
+    open(dst, "w").write("\n".join(override_params(lines, overrides)) + "\n")
+    return dst
+
+
 def run(cmd, log=None, cwd=None):
     """Run a tool (bare command name + bare file names, see the long-path rule). Raises RuntimeError on failure."""
     print("+", " ".join(cmd), flush=True)

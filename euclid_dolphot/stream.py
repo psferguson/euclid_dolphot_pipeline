@@ -21,6 +21,11 @@ halves the disk use; set false to keep raw until the frame's last task is done),
 patch's VIS+J run the ring/core stamps of the merge are saved in ``<name>.ring.npz`` and a tile's mosaic is deleted once all
 its patches have them; the merge then needs no mosaic).
 
+Bounded disk with failures: a task that GAVE UP (retries used up, queue.py) counts as finished for the clean-up
+(``gc_gaveup``, default true), so one crashing patch does not pin its frames for the rest of the run; ``edv restage`` +
+``edv queue --retry-gaveup`` bring it back. Frames needed by the artificial-star patches (``ast.enabled`` with
+``ast.keep_frames``, ast.py) are never deleted, so ASTs need no restage.
+
 Kept after clean-up: .phot, .info, .apcor, .psfs, .columns, .psf.fits (keep_psf), ref_vis*, dolphot.param, logs, DONE. The
 chip symlinks in the patch directories dangle; the merge does not read them. Artificial-star tests (FakeStars) need the
 chips again: ``edv-restage`` fetches and preps exactly the frames of chosen patches.
@@ -73,11 +78,11 @@ def make_chunks(patches: pd.DataFrame, chunk="tile"):
 
 
 class Streamer:
-    def __init__(self, cfg, depths=None, bands=("VISJ", "H"), log=None, runners=None):
-        self.cfg, self.bands = cfg, tuple(bands)
+    def __init__(self, cfg, depths=None, bands=None, log=None, runners=None):
+        self.cfg, self.bands = cfg, tuple(bands or cfg.roles)
         self.depths = list(depths or cfg.depths)
         self.sc = {"chunk": "tile", "max_raw_gb": None, "lookahead": 1, "delete_mosaics": False,
-                   "delete_raw_after_prep": True, **cfg.stream}
+                   "delete_raw_after_prep": True, "gc_gaveup": True, **cfg.stream}
         self.log = log or (lambda s: print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {s}", flush=True))
         self.runners = runners or {d: PatchRunner(cfg, d) for d in self.depths}
         self.patches = self.runners[self.depths[0]].patches
@@ -88,6 +93,13 @@ class Streamer:
         self._ledger_lock = threading.Lock()
         self.chunk_running = False
         self._build_needs()
+        self.keep = set()
+        if cfg.ast.get("enabled") and cfg.ast.get("keep_frames", True):
+            from .ast import ast_patches
+            for n in ast_patches(cfg, self.patches):
+                for d in self.depths:
+                    for b in self.bands:
+                        self.keep |= set(self.runners[d].frames_needed(n, b))
         self.ndl = {}
 
     # -- bookkeeping -------------------------------------------------------------------------------------------
@@ -123,7 +135,10 @@ class Streamer:
         return "pending"
 
     def n_done(self, f):
-        return sum(os.path.exists(f"{self.runners[d].pdir(n, b)}/DONE") for d, n, b in self.need[f])
+        """Tasks needing frame f that are finished (DONE, or GAVEUP when stream.gc_gaveup)."""
+        g = self.sc.get("gc_gaveup", True)
+        return sum(os.path.exists(f"{self.runners[d].pdir(n, b)}/DONE")
+                   or (g and os.path.exists(f"{self.runners[d].pdir(n, b)}/GAVEUP")) for d, n, b in self.need[f])
 
     def in_use_gb(self):
         tot = 0.0
@@ -210,7 +225,7 @@ class Streamer:
         import glob
         nfr, gb = 0, 0.0
         for f in self.need:
-            if self.state(f) not in ("prepped", "fetched") or self.n_done(f) < len(self.need[f]):
+            if self.state(f) not in ("prepped", "fetched") or self.n_done(f) < len(self.need[f]) or f in self.keep:
                 continue
             stem = f"{self.cfg.chips_dir}/{f[:-5]}"
             for p in glob.glob(stem + ".chip*.fits") + [stem + ".chips.json", stem + ".dropped.json", self._raw(f)]:
@@ -270,13 +285,13 @@ class Streamer:
         return failed
 
 
-def restage(cfg, depth, names, bands=("VISJ", "H"), log=print):
+def restage(cfg, depth, names, bands=None, log=print):
     """Fetch and prep exactly the frames needed by the named patches (e.g. before artificial-star tests); nothing is
     deleted afterwards. Mosaics are not needed (the patch directories keep ref_vis*)."""
     s = Streamer(cfg, [depth], bands, log=log)
     fs = set()
     for n in names:
-        for b in bands:
+        for b in s.bands:
             fs |= set(s.runners[depth].frames_needed(n, b))
     s.chunk_frames = [fs]
     s.chunks = [list(names)]

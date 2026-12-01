@@ -1,0 +1,106 @@
+# Eridanus GC tidal-tail PILOT: 0.4-deg-radius disk around the globular cluster Eridanus (wide survey), single-pass
+# DOLPHOT, VIS + NISP J joint, H forced. Companion two-pass config: eri_gc_pilot_2pass.yaml (pass 1 = this run).
+#
+# Why this region (eridanus_gc/dolphot_assessment/README.md v2, eridanus_gc/sim/README.md):
+#  * The tails run along PA 65/245 through the cluster. Seen nearly end-on, about half of all model debris lies within 0.54 deg,
+#    so the inner 0.4 deg is the densest tail region on the sky.
+#  * On-track (|phi2| < 0.25, PA 65 frame) and off-track (same radii, other position angles) areas sit in the SAME patches,
+#    so the go/no-go test can be done in one field. An 8-patch tail-only pilot (~0.13 deg2, ~10-15 tail stars) cannot
+#    measure an S/N ratio of 1.15.
+#  * MER loses every source within ~2.5' of Eridanus (DET_QUALITY_FLAG), so this run also gives the first Euclid
+#    cluster sequence. Use it to calibrate the DOLPHOT isochrone offset for the tail selection.
+# Go / no-go for the 3.5 x 1 deg strip (dolphot_assessment v2): tail S/N >= 1.15x the MER PLP>0.5 sample on the same sky,
+#   >= 1.4x more on-track excess stars at 24 < I < 25.5, and control background <= ~130 /deg2 per 0.5 mag at I = 24.5-25
+#   (I-J window, after the eecorr total-flux corrections I -0.020, J -0.050, H -0.068).
+# Size (dry run 2026-11-30): 0.50 deg2 -> 46 patches in 5 tiles (incl. partial edge patches), 57 frames (25 VIS + 32 NISP,
+#   208 GB) + 5 mosaics + 13 MER catalogues = 218 GB; ~8.9 core-h per patch -> ~410 core-h single pass (~4 h at 110 cores);
+#   eri_gc_pilot_2pass ~380 core-h more, eri_gc_pilot_jointvisjh ~360. Check with: edv-run-field --config <this> --dry-run (frames, GB, patches) before fetching.
+# FNAL run order (des90/des91, 112 cores each; checkout /data/delve01.a/data/pferguso/dolphot/euclid_dolphot_validation;
+# launch scripts export EDV_ROOT, EDV_DOLPHOT_DIR (dolphot3.1_n256), EDV_SFD_MAP, EDV_SFD_PYTHON; run from $EDV_ROOT in screen):
+#   1. des91: edv run-field --config configs/eri_gc_pilot.yaml --dry-run
+#             nohup edv run-field --config configs/eri_gc_pilot.yaml --yes >> eri_gc_pilot.out 2>&1 < /dev/null &
+#   2. once step 1 has finished stage A (all frames prepped; the two-pass also needs its single-pass patches DONE):
+#      eri_gc_pilot_2pass and eri_gc_pilot_jointvisjh with --steps queue,merge (they never fetch or prep), either one per
+#      machine (des90 after fornax7_1deg_2pass ends ~midday 2026-12-01) or both on des91 with jobs split (e.g. 6 + 5 x 10):
+#        nohup edv run-field --config configs/eri_gc_pilot_2pass.yaml --steps queue,merge --yes >> eri_gc_pilot_2pass.out 2>&1 < /dev/null &
+#        nohup edv run-field --config configs/eri_gc_pilot_jointvisjh.yaml --steps queue,merge --yes >> eri_gc_pilot_jointvisjh.out 2>&1 < /dev/null &
+#   Sharing the chip pool between machines is safe because only eri_gc_pilot runs fetch/prep (stage A writes a frame's
+#   chips.json marker last), none of the three streams or deletes chips, every config has its own work_dir/log_dir, and
+#   the others only read chips, mosaics and (two-pass) the single-pass patches. Do NOT run stage A for the same frames
+#   from two machines at once, and do not turn stream: on for any of them.
+#   edv status --config configs/<cfg>.yaml   shows progress, retries, gave-up tasks and fallbacks (failed_tasks.csv).
+# ASTs afterwards (keep_psf: true) on ~3 patches: one on-track, one off-track, one containing the cluster
+#   (list them in ast.patches, then `edv ast-setup --config configs/eri_gc_pilot.yaml` writes the fake lists + run_ast.sh).
+# The merge adds the science columns (science: block, defaults): star_complete recentred per patch on sharp_zp (single
+#   pass), stars_v (MER PLP <= 0.05 veto), star_complete_plp, magtot_*/mag0tot_* (eecorr I -0.020, J -0.050, H -0.068).
+# Written 2026-11-30 (Claude Code), modelled on ret2_1deg.yaml / eri6_1deg.yaml.
+name: eri_gc_pilot
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
+centre: {ra: 66.185608, dec: -21.186781}  # Eridanus (Baumgardt); m-M 19.64, r_t 0.106 deg
+rmax_deg: 0.52            # disk radius + patch half-diagonal margin (0.4 + 0.12)
+
+region:
+  kind: disk
+  radius_deg: 0.4
+  n_sample: 200000
+  seed: 1
+  require_vis_coverage: true
+
+paths:
+  chips_dir: work/eri_gc_pilot/chips
+  patches_csv: data/eri_gc_pilot/patches.csv
+  results_dir: results/eri_gc_pilot
+
+frame_sets:
+  - name: all
+    raw_dir: data/eri_gc_pilot/raw
+    frames_csv: data/eri_gc_pilot/frames.csv
+    fetch_log: data/eri_gc_pilot/fetch.log
+
+frame_select:
+  pad_deg: 0.6                            # TAP cone = radius + pad (frames are ~0.7 deg wide)
+  filters: [VIS, NIR_J, NIR_H]            # no Y (handoff section 6). The band test found Y ~10% worse than J/H for this target
+  # OPTIONAL Y (not enabled): add NIR_Y here and set `bands: {VISJ: [VIS, NIR_J], H: [NIR_H, NIR_Y]}` below: Y then runs as
+  # its own forced pass at the VIS+J positions (patches_Y/), giving mag_Y/snr_Y/... and mag0_Y (SFD R_Y = 0.98);
+  # magtot_Y is NaN (no Y aperture->total correction measured yet). Costs 18 more frames to fetch per Y observation set
+  # and ~1 core-h per patch.
+
+mosaics:
+  dir: data/eri_gc_pilot/mosaic
+  csv: data/eri_gc_pilot/mosaics_query.csv
+  tiling: wide
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/eri_gc_pilot/mer/EUC_MER_FINAL-CAT_*.fits   # filled by `edv fetch --mer`
+
+depths:
+  all: {observations: null, work_dir: work/eri_gc_pilot, out: results/eri_gc_pilot/eri_gc_pilot_dolphot.parquet}
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}
+  maxnimg: 256
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.0, H: 1.2}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true                            # keep <name>.phot.<i>.psf.fits (needed for artificial-star tests)
+
+cores:                                    # FNAL des90/des91 (112 cores, 754 GB): ~6 GB RSS per dolphot job
+  prep_nproc: 5                           # stage A 5 x 4 = 20
+  sky_threads: 4
+  jobs: 11                                # stage B 11 x 10 = 110 (lower jobs if another run shares the machine)
+  threads: 10
+queue:
+  wait_for_stage_a: false
+
+# Small field: no streaming needed (keep chips for the two-pass run and for ASTs).
+# scheduler: {kind: local}
+
+merge:
+  nproc: 16
+  noise_match_sigma: null
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}

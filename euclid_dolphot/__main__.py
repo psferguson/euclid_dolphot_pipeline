@@ -1,6 +1,9 @@
 """Command line: ``python -m euclid_dolphot <stage> --config configs/<field>.yaml [options]``
 
-Drivers:  new-field (write a config from a centre and size), run-field (run everything, restartable), restage.
+Drivers:  new-field (write a config from a centre and size), run-field (run everything, restartable; --dry-run plans and
+          estimates cost), status (progress, failures, fallbacks, CPU used), restage.
+Products: science (recompute the science columns of a merged parquet), ast-setup (artificial-star lists for a few
+          patches), compare-psfstars (pass-1 PSF-star lists of two runs, e.g. standard vs lean pass 1).
 Stages (in pipeline order)
   select-frames  query ESA TAP for calibrated frames/mosaics around the field and write the frame tables
   fetch          download the frames of a frame set (or the mosaics) from the IRSA S3 bucket
@@ -133,7 +136,7 @@ def main_run_patch(argv=None):
     ap = _base("Stage B for one patch.")
     ap.add_argument("name")
     ap.add_argument("--depth", help="depth key (default: the only one)")
-    ap.add_argument("--band", default="VISJ", choices=["VISJ", "H"])
+    ap.add_argument("--band", default="VISJ", help="role: VISJ or a forced role of cfg.bands (H, Y, ...)")
     ap.add_argument("--threads", type=int, help="OpenMP threads (default cores.threads)")
     ap.add_argument("--check", action="store_true", help="only report frames/chips needed and whether runnable")
     a = ap.parse_args(argv)
@@ -153,10 +156,12 @@ def main_queue(argv=None):
     ap.add_argument("--jobs", type=int)
     ap.add_argument("--threads", type=int)
     ap.add_argument("--depths", help="comma-separated depth keys (default: all)")
-    ap.add_argument("--bands", default="VISJ,H")
+    ap.add_argument("--bands", help="comma-separated roles (default: all of cfg.bands, VISJ first)")
+    ap.add_argument("--retry-gaveup", action="store_true", help="clear GAVEUP markers and retry those tasks from scratch")
     a = ap.parse_args(argv)
     from .queue import run_queue
-    run_queue(load_config(a.config), a.jobs, a.threads, a.depths.split(",") if a.depths else None, tuple(a.bands.split(",")))
+    run_queue(load_config(a.config), a.jobs, a.threads, a.depths.split(",") if a.depths else None,
+              tuple(a.bands.split(",")) if a.bands else None, retry_gaveup=a.retry_gaveup)
 
 
 def main_merge(argv=None):
@@ -173,10 +178,51 @@ def main_restage(argv=None):
     ap = _base("Fetch + stage A exactly the frames the named patches need (e.g. for artificial-star tests after a chunked run).")
     ap.add_argument("--depth", required=True)
     ap.add_argument("--patches", nargs="+", required=True, help="patch names (t<tile>_<ix><iy>)")
-    ap.add_argument("--bands", default="VISJ,H")
+    ap.add_argument("--bands", help="comma-separated roles (default: all)")
     a = ap.parse_args(argv)
     from .stream import restage
-    restage(load_config(a.config), a.depth, a.patches, tuple(a.bands.split(",")))
+    restage(load_config(a.config), a.depth, a.patches, tuple(a.bands.split(",")) if a.bands else None)
+
+
+def main_status(argv=None):
+    ap = _base("Progress per depth and role (done / gave up / failed / to do), fallbacks, CPU used; writes failed_tasks.csv.")
+    ap.add_argument("--depth")
+    a = ap.parse_args(argv)
+    from .driver import field_status
+    field_status(load_config(a.config), [a.depth] if a.depth else None)
+
+
+def main_science(argv=None):
+    ap = argparse.ArgumentParser(description="Recompute the science columns (star_complete, sharp_zp, stars_v, magtot_*) "
+                                             "of a merged catalogue parquet.")
+    ap.add_argument("src")
+    ap.add_argument("dst")
+    ap.add_argument("--config", help="field config (uses its science: block)")
+    ap.add_argument("--pass", dest="npass", type=int, choices=[1, 2], help="photometry pass if the file has no 'pass' column")
+    a = ap.parse_args(argv)
+    from .science import apply_to_parquet
+    apply_to_parquet(a.src, a.dst, load_config(a.config).science if a.config else None, a.npass)
+
+
+def main_ast_setup(argv=None):
+    ap = _base("Write artificial-star lists and run_ast.sh for the AST patches (ast: block; nothing is run).")
+    ap.add_argument("--depth")
+    ap.add_argument("--patches", nargs="+", help="patch names (default: ast.patches or ast.n_patches spread over the field)")
+    ap.add_argument("--threads", type=int, default=4)
+    a = ap.parse_args(argv)
+    from .ast import setup
+    setup(load_config(a.config), a.depth, a.patches, a.threads)
+
+
+def main_compare_psfstars(argv=None):
+    ap = argparse.ArgumentParser(description="Compare the pass-1 PSF-star lists (<name>_psfstars.coo) of two two-pass "
+                                             "runs, patch by patch (e.g. standard vs lean pass 1).")
+    ap.add_argument("dir_a", help="patches directory of run A (e.g. work/x_2pass/patches)")
+    ap.add_argument("dir_b", help="patches directory of run B")
+    ap.add_argument("--tol", type=float, default=0.5, help="match radius [reference pixels]")
+    a = ap.parse_args(argv)
+    from .psfstars import compare_dirs
+    compare_dirs(a.dir_a, a.dir_b, a.tol)
 
 
 def main_new_field(argv=None):
@@ -189,7 +235,8 @@ def main_run_field(argv=None):
     main(argv)
 
 
-STAGES = {"select-mer": main_select_mer, "restage": main_restage, "new-field": main_new_field, "run-field": main_run_field,
+STAGES = {"status": main_status, "science": main_science, "ast-setup": main_ast_setup,
+          "compare-psfstars": main_compare_psfstars, "select-mer": main_select_mer, "restage": main_restage, "new-field": main_new_field, "run-field": main_run_field,
           "select-frames": main_select_frames, "fetch": main_fetch, "prep-frames": main_prep_frames,
           "patches": main_patches, "run-patch": main_run_patch, "queue": main_queue, "merge": main_merge}
 

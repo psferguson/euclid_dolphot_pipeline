@@ -11,6 +11,8 @@ Region types (config ``region:``)
          not created.
   box  : an RA/Dec box [ra0, ra1] x [dec0, dec1] sampled on a ``grid`` x ``grid`` grid; ``region_frac`` in the output
          is the fraction of grid points owned by each patch.
+  strip, polygon : great-circle strip or sky polygon (region.py), sampled on a ``step_arcmin`` grid; ``region_frac`` as
+         for a box; ``require_vis_coverage`` as for a disk.
 Output (``paths.patches_csv``): one row per patch, sorted by distance from the field centre (the queue runs nearest
 first), with name ``t<tile>_<ix><iy>``.
 """
@@ -80,6 +82,10 @@ def _sample_region(cfg, frames=None):
         de0, de1 = rg["dec"]
         gra, gde = np.meshgrid(np.linspace(ra0, ra1, rg.get("grid", 300)), np.linspace(de0, de1, rg.get("grid", 300)))
         return SkyCoord(gra.ravel(), gde.ravel(), unit="deg"), np.ones(gra.size, bool)
+    if rg["kind"] in ("strip", "polygon"):
+        from .region import make_region
+        ra, dec, cov = make_region(cfg).sample(frames)
+        return SkyCoord(ra, dec, unit="deg"), cov
     raise ValueError(f"unknown region kind {rg['kind']!r}")
 
 
@@ -94,7 +100,7 @@ def build_layout(cfg, frames=None, verbose=True, mosaics=None):
     k, x, y, ix, iy = owner(pts, tc)
     if verbose:
         print("max |offset| in owning tile frame [arcmin]:", np.abs(x).max().round(2), np.abs(y).max().round(2))
-    box = cfg.region["kind"] == "box"
+    box = cfg.region["kind"] in ("box", "strip", "polygon")
     rows = []
     for kk, a, b in sorted(set(zip(k[cov], ix[cov], iy[cov]))):
         cen = SkyCoord(lon=(-TILE_HALF + P * (a + .5)) * u.arcmin, lat=(-TILE_HALF + P * (b + .5)) * u.arcmin,
