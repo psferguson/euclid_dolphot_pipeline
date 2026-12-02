@@ -1,0 +1,97 @@
+# BENCHMARK of the lean pass 1 on the ENE strip (gate for configs/eri_gc_box_2pass.yaml: pass1_overrides lean).
+# Same chips, patches and parameters as eri_gc_pilot_ene_2pass.yaml, but pass 1 is RUN here (not linked from the
+# single-pass run) with two_pass.pass1_overrides: lean (tools.LEAN_PASS1: SecondPass 0, PSFPhotIt 1, ApCor 0,
+# SigFind 10, SigFinal 10). Reference = the full-quality run: pass 1 = work/eri_gc_pilot_ene/patches (single pass),
+# pass 2 = work/eri_gc_pilot_ene_2pass/patches. Needs the eri_gc_pilot_ene chips (not deleted; shared NFS root).
+# Run only these 6 patches (n_phot 20k-38k, near and far ends of the strip), VISJ then forced H:
+#   for p in t102052735_01 t102054085_21 t102053408_01 t102052735_13 t102053410_13 t102054085_02; do
+#     edv run-patch --config configs/eri_gc_pilot_ene_2pass_lean.yaml $p --threads 10 &
+#   done; wait
+#   for p in ...same...; do edv run-patch --config configs/eri_gc_pilot_ene_2pass_lean.yaml $p --band H --threads 10 & done; wait
+# Pass criteria:
+#   1. edv compare-psfstars work/eri_gc_pilot_ene_2pass/patches work/eri_gc_pilot_ene_2pass_lean/patches  -> overlap > 0.9
+#   2. pass-2 photometry vs work/eri_gc_pilot_ene_2pass/patches/<p>: matched sources (0.1") median dI, dJ, dH
+#      |median| < 0.005 at I < 23 and < 0.01 at 23-25.5; MAD consistent with the errors; same n_phot within ~1%;
+#      sharp_I locus (I 21-23) the same within 0.005
+#   3. pass-1 wall/cpu (P1DONE) << the full pass 1 (single-pass DONE of work/eri_gc_pilot_ene/patches/<p>) -> report ratio
+# No merge is needed (do not run run-field/queue/merge on this config).
+# Written 2026-12-01 (Claude Code), from eri_gc_pilot_ene_2pass.yaml and eri_gc_pilot_2pass_lean.yaml.
+name: eri_gc_pilot_ene_2pass_lean
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
+centre: {ra: 66.185608, dec: -21.186781}
+rmax_deg: 1.69
+
+region:
+  kind: strip
+  pa_deg: 65
+  phi1: [0.35, 1.45]
+  phi2: [-0.6, 0.6]
+  step_arcmin: 0.5
+  require_vis_coverage: true
+  chip_pad_deg: 0.25
+
+paths:
+  chips_dir: work/eri_gc_pilot_ene/chips
+  patches_csv: data/eri_gc_pilot_ene/patches.csv
+  results_dir: results/eri_gc_pilot_ene
+  log_dir: work/eri_gc_pilot_ene_2pass_lean
+
+frame_sets:
+  - name: all
+    raw_dir: data/eri_gc_pilot_ene/raw
+    frames_csv: data/eri_gc_pilot_ene/frames.csv
+    fetch_log: data/eri_gc_pilot_ene/fetch.log
+
+frame_select:
+  pad_deg: 0.6
+  filters: [VIS, NIR_J, NIR_H]
+
+mosaics:
+  dir: data/eri_gc_pilot_ene/mosaic
+  csv: data/eri_gc_pilot_ene/mosaics_query.csv
+  tiling: wide
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/eri_gc_pilot_ene/mer/EUC_MER_FINAL-CAT_*.fits
+
+depths:
+  all: {observations: null, work_dir: work/eri_gc_pilot_ene_2pass_lean, out: results/eri_gc_pilot_ene/eri_gc_pilot_ene_2pass_lean_dolphot.parquet}
+
+two_pass:
+  enabled: true
+  pass1_overrides: lean                    # run pass 1 here with the cheap settings (tools.LEAN_PASS1)
+  nmin: 150
+  snr_band: 10.0
+  sharp_min: -0.04
+  sharp_max: 0.3
+  crowd: 0.5
+  min_stars: 10
+  last_resort_snr: 15
+  fallback_to_single_pass: true
+  keep_pass1: true                         # keep the lean pass-1 .phot for the comparison
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}
+  maxnimg: 256
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.0, H: 1.2}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true
+
+cores:
+  prep_nproc: 5
+  sky_threads: 4
+  jobs: 6
+  threads: 10
+queue:
+  wait_for_stage_a: false
+
+merge:
+  nproc: 16
+  noise_match_sigma: null
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}

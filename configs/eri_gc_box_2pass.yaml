@@ -1,0 +1,126 @@
+# Eridanus GC: full-area TWO-PASS DOLPHOT of the RA/Dec box RA 63.5-68.5, Dec -23.0 .. -19.5 (~16.3 deg2, wide survey).
+# Covers the cluster, both tidal tails to |phi1| >~ 2.3 deg, wide off-track control on both sides, and ESO 550-024
+# (65.307, -21.846; on the WSW tail at phi1 -1.02, phi2 -0.26). VIS + NISP J joint, H forced, two pass in ONE task per patch.
+#
+# Why two pass only (eridanus_gc/pilot_analysis, ENE strip 2026-12-01): the single-pass VIS PSF is too broad (pass-1
+#   sharp_I +0.06 vs 0.00 in pass 2; faint-end dI correlates with the per-patch sharp_zp, rho 0.75), which biases faint
+#   single-pass I bright (2p - 1p: +0.035 at I 24, +0.065 at 25.5; I-J +0.03/+0.05; 2p - MER flat to I 24). The single-pass
+#   go/no-go in the ENE strip fails (S/N ratio 0.91) and the two-pass passes (1.62). So no single-pass catalogue is
+#   produced: no pass-1 forced H, merge or science products, and pass-1 .phot files are deleted once a patch is DONE.
+#
+# Region: polygon with the box corners plus vertices every 0.5 deg in RA along the Dec edges (so those edges follow the
+#   parallels to < 0.01 deg). A polygon (not `kind: box`) because only strip/polygon support require_vis_coverage (no
+#   patches without VIS data), region-based frame selection and the stage-A chip filter (chip_pad_deg).
+#
+# Lean pass 1 (two_pass.pass1_overrides: lean = tools.LEAN_PASS1: SecondPass 0, PSFPhotIt 1, ApCor 0, SigFind/SigFinal 10)
+#   is OFF here until the benchmark configs/eri_gc_pilot_ene_2pass_lean.yaml passes (PSF-star overlap > 0.9 with the
+#   full-quality pass 1, pass-2 photometry equal to the noise, pass-1 cost << pass 2). Then set `pass1_overrides: lean`.
+#
+# Size (estimate, to be replaced by the dry run): ~16.3 deg2 x ~83 patches/deg2 ~ 1,350 patches. Cost per patch from the
+#   ENE strip (FNAL, 2026-12-01): full pass 1 (VIS+J) ~5.6 core-h + pass 2 incl. forced H ~5.5 core-h -> ~15,000 core-h
+#   (~5.5 days on one 110-core des machine); with lean pass 1 roughly 9,000-10,000 core-h. Frames: ENE needed 473 GB for
+#   1.32 deg2 -> expect ~3-4 TB downloaded in total, so this runs STREAMED one MER tile at a time (max_raw_gb).
+# Overlaps the eri_gc_pilot disk and the eri_gc_pilot_ene strip: they are reprocessed here on purpose (one patch layout,
+#   one photometric system).
+# Run (FNAL):
+#   edv-run-field --config configs/eri_gc_box_2pass.yaml --dry-run --list-patches      # patches, frames, GB, core-h
+#   nohup edv run-field --config configs/eri_gc_box_2pass.yaml --yes >> eri_gc_box_2pass.out 2>&1 < /dev/null &
+#   edv status --config configs/eri_gc_box_2pass.yaml
+# Do NOT start two drivers on this config (e.g. one per machine): the queue has no task locking.
+# Written 2026-12-01 (Claude Code) from eri_gc_strip.yaml (mode, stream, science) with the FNAL core layout of eri_gc_pilot_ene.
+name: eri_gc_box_2pass
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
+centre: {ra: 66.0, dec: -21.25}           # box centre (Eridanus itself is at 66.185608, -21.186781)
+rmax_deg: 3.05                            # polygon outer radius from the centre (2.925) + 0.12
+
+region:
+  kind: polygon
+  vertices: [[63.5, -23.0], [64.0, -23.0], [64.5, -23.0], [65.0, -23.0], [65.5, -23.0], [66.0, -23.0], [66.5, -23.0], [67.0, -23.0], [67.5, -23.0], [68.0, -23.0], [68.5, -23.0], [68.5, -19.5], [68.0, -19.5], [67.5, -19.5], [67.0, -19.5], [66.5, -19.5], [66.0, -19.5], [65.5, -19.5], [65.0, -19.5], [64.5, -19.5], [64.0, -19.5], [63.5, -19.5]]
+  step_arcmin: 0.5
+  require_vis_coverage: true
+  chip_pad_deg: 0.25
+
+paths:
+  chips_dir: work/eri_gc_box_2pass/chips
+  patches_csv: data/eri_gc_box_2pass/patches.csv
+  results_dir: results/eri_gc_box_2pass
+
+frame_sets:
+  - name: all
+    raw_dir: data/eri_gc_box_2pass/raw
+    frames_csv: data/eri_gc_box_2pass/frames.csv
+    fetch_log: data/eri_gc_box_2pass/fetch.log
+
+frame_select:
+  pad_deg: 0.6                            # TAP cone = polygon outer radius + pad (frames are ~0.7 deg wide)
+  filters: [VIS, NIR_J, NIR_H]
+
+mosaics:
+  dir: data/eri_gc_box_2pass/mosaic
+  csv: data/eri_gc_box_2pass/mosaics_query.csv
+  tiling: wide
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  fits_glob: data/eri_gc_box_2pass/mer/EUC_MER_FINAL-CAT_*.fits
+
+depths:
+  all: {observations: null, work_dir: work/eri_gc_box_2pass, out: results/eri_gc_box_2pass/eri_gc_box_2pass_dolphot.parquet}
+
+two_pass:
+  enabled: true
+  pass1_overrides: null                   # -> lean once eri_gc_pilot_ene_2pass_lean.yaml passes (see header)
+  keep_pass1: false                       # delete <name>_p1.phot* when the patch is DONE
+  fallback_to_single_pass: true           # too few PSF stars / pass-2 crash -> single-pass photometry for that patch (pass = 1)
+  nmin: 150
+  snr_band: 10.0
+  sharp_min: -0.04
+  sharp_max: 0.3
+  crowd: 0.5
+  min_stars: 10
+  last_resort_snr: 15
+
+science:
+  enabled: true
+  recentre_single_pass: true              # fallback (pass-1) patches: star_complete window centred per patch on sharp_zp
+  mer_veto_plp: 0.05
+
+ast:
+  enabled: true
+  n_patches: 6                            # spread over the box (farthest-point)
+  nfake: 10000
+  keep_frames: true                       # streaming never deletes their frames, so no restage is needed
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1_n256}
+  maxnimg: 256
+
+margin_arcmin: 0.4
+frame_pad: {VISJ: 1.0, H: 1.2}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+keep_psf: true                            # pass-2 PSF files for ASTs (run_ast.sh uses dolphot_p2.param)
+
+cores:                                    # FNAL des90/des91 (112 cores, 754 GB): ~6 GB RSS per dolphot job
+  prep_nproc: 5
+  sky_threads: 4
+  jobs: 11                                # lower if another run shares the machine
+  threads: 10
+queue:
+  wait_for_stage_a: false
+
+stream:
+  enabled: true
+  chunk: tile
+  max_raw_gb: 600                         # raw + chips on disk at once; raise if the FNAL disk allows
+  lookahead: 1
+  delete_raw_after_prep: true
+  gc_gaveup: true
+scheduler: {kind: local}
+
+merge:
+  nproc: 32
+  noise_match_sigma: null
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}
