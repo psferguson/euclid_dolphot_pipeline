@@ -1,0 +1,102 @@
+# Eri VI 1-degree field, TWO-PASS catalogue: FORCED-H RE-RUN WITH A LOW REPORTING THRESHOLD (SigFinal 0.01 instead of 5.0).
+# Neither pass is rerun: this config shares eri6_1deg_2pass's work dir (work/eri6_1deg_2pass), reads its pass-2 VISJ
+# patches (all 232 DONE; t102039200_20 holds the single-pass fallback, as in the published file) and adds one forced pass,
+# role Hlow (NIR_H) in work/eri6_1deg_2pass/patches_Hlow/, leaving the standard patches_H/ untouched. Merged catalogue:
+# results/eri6_1deg/eri6_1deg_2pass_hlowsig_dolphot.parquet, same rows as eri6_1deg_2pass_dolphot.parquet (align on
+# patch + row order within the patch; `id` is a global merge index); mag_H/snr_H/... come from Hlow, all else identical.
+# Why (eridanus_gc/pilot_analysis, 2026-12-01): in a warm start DOLPHOT never removes a star during the fit but blanks the
+# OUTPUT of every star with flux <= 0 or flux < SigFinal x error, so with SigFinal 5 every forced-H value below S/N 5 is
+# lost, preferentially faint blue MS stars. On the Eridanus pilot SigFinal 0.01 raised H completeness of stars_v at
+# I = 25.5 from 0.43 to 0.97 with every old H value bit-identical and an unbiased I-H locus (median residual <= 0.03 mag).
+# SigFinal does not enter the PSF model. Stars with flux <= 0 are still blanked. 0.01 not 0: diagnostics take log10.
+#
+# arnor (chips are here: work/eri6_1deg/chips, 250 GB), from the repo checkout, with the dolphot env:
+#   edv run-field --config configs/eri6_1deg_2pass_hlowsig.yaml --steps queue,merge --dry-run
+#   nohup edv run-field --config configs/eri6_1deg_2pass_hlowsig.yaml --steps queue,merge --yes >> eri6_2pass_hlowsig.out 2>&1 < /dev/null &
+# Cost: the standard forced H took ~220 core-h for 232 patches (~270-520 s wall at 12 threads each); same here.
+# cores below = 6 x 8 = 48 (arnor was at load ~490/256 on 2026-12-01); raise jobs if the machine is free.
+# Do not run while eri6_1deg_2pass itself is queued (shared work dir; this config writes only patches_Hlow/ + its log dir).
+# Written 2026-12-01 (Claude Code), from eri6_1deg_2pass.yaml and eri_gc_pilot_hlowsig.yaml.
+name: eri6_1deg_2pass_hlowsig
+root: ${EDV_ROOT:-/astro/store/shire/pferguso/projects/euclid/dr1/dolphot}
+centre: {ra: 65.10584, dec: -32.83086}
+rmax_deg: 1.12            # disk radius + patch half-diagonal margin
+
+region:
+  kind: disk
+  radius_deg: 1.0
+  n_sample: 200000
+  seed: 1
+  require_vis_coverage: true             # no patches where no VIS footprint covers the disk
+
+paths:
+  chips_dir: work/eri6_1deg/chips
+  patches_csv: data/eri6_1deg/patches.csv
+  results_dir: results/eri6_1deg
+  log_dir: work/eri6_1deg_2pass_hlowsig/logs   # own logs; work dir shared with eri6_1deg_2pass
+
+frame_sets:                              # VIS+J and H were downloaded separately; same chip pool
+  - name: visj
+    raw_dir: data/eri6_1deg/raw
+    frames_csv: data/eri6_1deg/frames_1deg.csv
+    footprints_csv: data/eri6_1deg/footprints.csv
+    fetch_log: data/eri6_1deg/fetch.log
+  - name: h
+    raw_dir: data/eri6_1deg_H/raw
+    frames_csv: data/eri6_1deg_H/frames_1deg.csv
+    footprints_csv: data/eri6_1deg_H/footprints.csv
+    fetch_log: data/eri6_1deg_H/fetch.log
+
+mosaics:
+  dir: data/eri6_1deg/mosaic
+  csv: data/eri6_1deg/mosaics_query.csv
+  s3_key_template: "dr1/MER/{tile}/VIS/{file}"
+
+mer:
+  parquet: data/cand65/cone_2p2deg/mer_full_r2p2.parquet     # MER FINAL catalogue of the tiles within 2.2 deg
+
+depths:
+  all: {observations: null, work_dir: work/eri6_1deg_2pass, out: results/eri6_1deg/eri6_1deg_2pass_hlowsig_dolphot.parquet}
+
+two_pass:
+  enabled: true
+  pass1_from: work/eri6_1deg/patches       # reuse the production single-pass run as pass 1 (image lists are checked)
+  # PSF/alignment star selection (euclid_dolphot/psfstars.py; defaults shown)
+  nmin: 150                                # relax the overall S/N cut (65 -> 50 -> 35 -> 25) until >= nmin stars
+  snr_band: 10.0                           # S/N in every filter
+  sharp_min: -0.04
+  sharp_max: 0.3
+  crowd: 0.5
+  min_stars: 10                            # fail the patch if fewer PSF stars than this
+
+dolphot:
+  dir: ${EDV_DOLPHOT_DIR:-/astro/store/shire/pferguso/software/dolphot/dolphot3.1}       # MAXNIMG=128
+  maxnimg: 128
+
+keep_psf: true                           # pass-2 PSF files, for artificial-star tests (use dolphot_p2.param)
+margin_arcmin: 0.4
+# One production patch was rerun with a 0.5' margin after a NaN crash at 0.4' (recorded in its patch.json):
+margin_overrides: {t102037375_00: 0.5}
+frame_pad: {VISJ: 1.0, Hlow: 1.2}        # as in the production scripts (H footprint taken from J: padded)
+
+# Only the joint run (already DONE in the shared work dir) and the low-threshold forced H pass.
+bands: {VISJ: [VIS, NIR_J], Hlow: [NIR_H]}
+forced_overrides:
+  Hlow: {SigFinal: 0.01}
+ref: {scale: 1960, bkg: 0, rn: 3.2}
+
+cores:                                   # 6 x 8 = 48 (forced H only; arnor busy on 2026-12-01)
+  prep_nproc: 8
+  sky_threads: 4
+  jobs: 6
+  threads: 8
+queue:
+  wait_for_stage_a: false                # patches start as soon as their frames are prepped
+
+merge:
+  nproc: 32
+  noise_match_sigma: null                # no noise matching: this IS the target noise
+
+sfd:
+  map: ${EDV_SFD_MAP:-/astro/store/shire/pferguso/projects/euclid/dr1/maps/sfd98_ebv_equ_nest_n2048.fits}
+  python: ${EDV_SFD_PYTHON:-/astro/store/shiren/conda-envs/stream_team/envs/ugali_hats/bin/python}

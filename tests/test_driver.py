@@ -3,7 +3,7 @@ import os
 
 import pandas as pd
 
-from euclid_dolphot.driver import cost_estimate, run_field
+from euclid_dolphot.driver import cost_estimate, run_field, status
 from tests.geometry_helpers import frame_table, tile_grid
 
 
@@ -33,3 +33,14 @@ def test_offline_dry_run_strip(make_config, tmp_path, capsys):
     assert not os.path.exists(cfg.patches_csv) and not os.path.exists(cfg.work_dir)     # nothing written
     npat = int(out.split("patches: ")[1].split()[0])
     assert npat > 5
+
+
+def test_queue_status_counts_only_configured_roles(make_config):
+    """A shared work dir (e.g. a forced-H re-run with role Hlow next to the finished H) must not count other roles' DONE."""
+    cfg = make_config(bands={"VISJ": ["VIS", "NIR_J"], "Hlow": ["NIR_H"]}, frame_select={"filters": ["VIS", "NIR_J", "NIR_H"]})
+    os.makedirs(os.path.dirname(cfg.patches_csv), exist_ok=True)
+    pd.DataFrame({"name": ["p1", "p2"]}).to_csv(cfg.patches_csv, index=False)
+    wd = cfg.depths["all"].work_dir
+    for sub in ["patches/p1", "patches/p2", "patches_H/p1", "patches_H/p2", "patches_Hlow/p1"]:
+        os.makedirs(f"{wd}/{sub}"); open(f"{wd}/{sub}/DONE", "w").close()
+    assert status(cfg, "queue", ["all"]) == "3/4 tasks done"

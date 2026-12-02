@@ -181,8 +181,10 @@ def status(cfg, stage, depths):
     if os.path.exists(cfg.patches_csv) and stage == "queue":
         import pandas as pd
         n = len(pd.read_csv(cfg.patches_csv))
-        nd = sum(len(glob.glob(f"{cfg.depths[d].work_dir}/patches*/*/DONE")) for d in depths)
-        ng = sum(len(glob.glob(f"{cfg.depths[d].work_dir}/patches*/*/GAVEUP")) for d in depths)
+        from .run_patch import role_dir                 # only this config's roles: a shared work dir may hold others
+        dirs = [f"{cfg.depths[d].work_dir}/{role_dir(r)}" for d in depths for r in cfg.roles]
+        nd = sum(len(glob.glob(f"{x}/*/DONE")) for x in dirs)
+        ng = sum(len(glob.glob(f"{x}/*/GAVEUP")) for x in dirs)
         return f"{nd}/{n * len(cfg.roles) * len(depths)} tasks done" + (f", {ng} gave up" if ng else "")
     if stage == "prep":
         return f"{len(glob.glob(cfg.chips_dir + '/*.chips.json'))} frames prepped"
