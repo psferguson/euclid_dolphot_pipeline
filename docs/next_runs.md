@@ -7,7 +7,7 @@ run inside `screen`, and launch from `$EDV_ROOT`.
 ## 0. Before starting
 
 ```bash
-cd /path/to/euclid_dolphot_validation && git pull      # needs commit e8e00a4 (two-pass code) + configs/fornax7_0p5deg.yaml
+cd /path/to/euclid_dolphot_pipeline && git pull      # needs commit e8e00a4 (two-pass code) + configs/fornax7_0p5deg.yaml
 cd $EDV_ROOT
 df -h .                                                # Ret II ~1.3 TB, Fornax 7 ~0.42 TB, on top of Eri V (~830 GB)
 uptime                                                 # cores: see "Core budget" below

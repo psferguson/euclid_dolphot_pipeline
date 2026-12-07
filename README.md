@@ -1,4 +1,4 @@
-# euclid_dolphot_validation
+# euclid_dolphot_pipeline
 
 PSF photometry of Euclid DR1 calibrated frames with **DOLPHOT 3.1 + the Euclid module**, from raw IRSA frames to a merged
 stellar catalogue with star/galaxy selections, plus the validation of those selections against HST truth in GOODS-S and
@@ -14,6 +14,7 @@ the construction of depth and fraction-detected maps.
 * New field in three commands: `edv-new-field`, `edv-run-field --dry-run`, `edv-run-field` (see below). Large areas
   (multi-deg2 strips along streams): see [Large-area workflow](#large-area-workflow-recommended).
 * Written for astronomers who want to rerun it. Start with [INSTALL.md](INSTALL.md), then [docs/pipeline.md](docs/pipeline.md).
+  Agents and new collaborators: read [AGENTS.md](AGENTS.md) first (working rules, what not to touch, how to report).
   Read [docs/gotchas.md](docs/gotchas.md) before running anything large.
 
 ## Pipeline
@@ -209,7 +210,7 @@ figures/             (validation figures to come)
 # the shared dolphot env has no pytest: make a throwaway venv on top of it (do not install into the shared env)
 /astro/store/shiren/conda-envs/stream_team/envs/dolphot/bin/python -m venv --system-site-packages /tmp/$USER-edv-test
 /tmp/$USER-edv-test/bin/pip install pytest
-cd euclid_dolphot_validation && /tmp/$USER-edv-test/bin/python -m pytest            # ~20 s, no network/DOLPHOT/data
+cd euclid_dolphot_pipeline && /tmp/$USER-edv-test/bin/python -m pytest            # ~20 s, no network/DOLPHOT/data
 /tmp/$USER-edv-test/bin/python -m pytest -m integration                             # needs the project data tree
 ```
 
